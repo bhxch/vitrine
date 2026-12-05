@@ -4,7 +4,7 @@ ROOT=/share/rw/repo/server/static
 
 1. 生成容器内 conf(__WEBROOT__ 替换为容器内固定路径):
    mkdir -p "$HOME/.config/static-site-podman"
-   sed "s|__WEBROOT__|/usr/share/nginx/html|g" "$ROOT/deploy/nginx.conf" \
+   sed -e "s|__WEBROOT__|/usr/share/nginx/html|g" -e "s/listen 3001/listen 80/" "$ROOT/deploy/nginx.conf" \
      > "$HOME/.config/static-site-podman/default.conf"
 
 2. 启动(rootless 绑 3001 无需特权):
@@ -15,7 +15,7 @@ ROOT=/share/rw/repo/server/static
      -v "$HOME/.config/static-site-podman/default.conf:/etc/nginx/conf.d/default.conf:ro" \
      docker.io/library/nginx:alpine
 
-3. 验证(与系统 nginx 版相同的四条 curl,http://127.0.0.1:3001/...)。
+3. 验证(与系统 nginx 版相同的三条 curl,http://127.0.0.1:3001/...)。
 
 4. 开机自启(可选,quadlet 用户级 systemd):写入 ~/.config/containers/systemd/static-site.container
    [Container]
