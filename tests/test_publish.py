@@ -144,7 +144,8 @@ def test_config_precedence():
         env_file.write_text(
             "# 注释行\n"
             f"STATIC_SITE_ROOT={tmp_a}\n"
-            'STATIC_SITE_FAKE="quoted fake value"\n',
+            'STATIC_SITE_PUBLIC_URL="https://quoted.example/"\n'
+            "STATIC_SITE_AGENT_URL=http://plain.example/\n",
             encoding="utf-8",
         )
         try:
@@ -256,9 +257,10 @@ def test_register_concurrency_same_path():
             f"期望恰好 1 个成功,实得 {len(winners)}: "
             f"codes={codes} stderrs={[r[1] for r in results]}"
         )
-        for i, (out, err) in enumerate(results):
+        for i in range(len(results)):
             if i in winners:
                 continue
+            err = results[i][1]
             assert codes[i] == 1, f"进程 {i} rc={codes[i]}(期望 1)stderr={err!r}"
             assert "已存在" in err, f"进程 {i} stderr={err!r}"
         conn = sqlite3.connect(root / "registry.db")
@@ -290,6 +292,27 @@ def test_register_concurrency_different_paths():
             conn.close()
         assert len(rows) == 8, f"期望 db 恰 8 行,实得 {len(rows)}: {rows}"
         assert {r[0] for r in rows} == set(paths), f"db 行集合不符: {rows}"
+
+
+def test_update_leading_dash_path():
+    """update 的 path 以单个 - 开头(如 -x):摘取机制把 -x 回填为 path
+    (否则 argparse 会 rc 2),随后按"path 不存在"业务失败。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        r = run(publish, ["update", "-x", "--title", "新标题"], root=tmp / "site")
+        assert r.returncode == 1, f"rc={r.returncode} stderr={r.stderr}"
+        assert "不存在" in r.stderr, f"stderr={r.stderr!r}"
+
+
+def test_unregister_leading_dash_path():
+    """unregister 的 path 以单个 - 开头:同样回填成功并按"path 不存在"拒绝。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        r = run(publish, ["unregister", "-x"], root=tmp / "site")
+        assert r.returncode == 1, f"rc={r.returncode} stderr={r.stderr}"
+        assert "不存在" in r.stderr, f"stderr={r.stderr!r}"
 
 
 def test_update_ok():
@@ -438,6 +461,8 @@ TESTS = [
     test_update_requires_field,
     test_update_missing_path,
     test_unregister_ok,
+    test_update_leading_dash_path,
+    test_unregister_leading_dash_path,
     test_list_json_and_filter,
 ]
 

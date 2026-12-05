@@ -2,7 +2,8 @@
 """静态目录站点发布脚本。纯标准库;由同目录 publish.sh 经 uv run 调起。
 
 配置读取顺序:shell env 优先,skill 根目录(bin 的上级).env 兜底(不覆盖已存在的 shell env)。
-退出码:0 成功;1 业务失败(冲突 / path 不存在 / 缺字段);2 配置错误(STATIC_SITE_ROOT 未配置)。
+退出码:0 成功;1 业务失败(path 已存在、path 不存在、slug 非法、update 未给 --title/--project)
+与数据库错误;2 配置错误(STATIC_SITE_ROOT 未配置)与命令行用法错误(argparse)。
 """
 
 import argparse
@@ -16,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 RESERVED = ("index", "vendor", "deploy", "docs", "assets")
-SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SLUG_MAX = 80
 DB_NAME = "registry.db"
 PATH_SUBCOMMANDS = ("register", "update", "unregister")
@@ -217,7 +218,9 @@ def cmd_list(args: argparse.Namespace) -> int:
                 if args.project is not None:
                     sql += " WHERE project=?"
                     params = (args.project,)
-                rows = conn.execute(sql + " ORDER BY updated_at DESC", params).fetchall()
+                rows = conn.execute(
+                    sql + " ORDER BY updated_at DESC, path ASC", params
+                ).fetchall()
         finally:
             conn.close()
     if args.json:
@@ -285,7 +288,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 f"参数冲突:{forced_path} 与位置参数 path={args.path} 同时出现,请只给一个 path"
             )
-    return args.func(args)
+    try:
+        return args.func(args)
+    except sqlite3.Error as exc:
+        print(f"错误:数据库操作失败:{exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
