@@ -15,7 +15,10 @@ ROOT=/share/rw/repo/server/static
      -v "$HOME/.config/static-site-podman/default.conf:/etc/nginx/conf.d/default.conf:ro" \
      docker.io/library/nginx:alpine
 
-3. 验证(与系统 nginx 版相同的三条 curl,http://127.0.0.1:3001/...)。
+3. 验证(与系统 nginx 版相同的三条 curl):
+   curl -sI http://127.0.0.1:3001/registry.db | grep -i cache-control    # 期望 public, max-age=86400
+   curl -s http://127.0.0.1:3001/ | grep -o registry.db                   # 期望命中(首页 HTML)
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/.git/config   # 期望 403
 
 4. 开机自启(可选,quadlet 用户级 systemd):写入 ~/.config/containers/systemd/static-site.container
    [Container]

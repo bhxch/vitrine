@@ -1,1 +1,4 @@
 sql.js @1.17.0
+source: https://cdn.jsdelivr.net/npm/sql.js@1.17.0/dist/
+md5(sql-wasm.js)   = f5aebedcafe6d0b30bbe7fa9f5088951
+md5(sql-wasm.wasm) = bf9ecceabd179c8b7a083cfb1ece1dd2

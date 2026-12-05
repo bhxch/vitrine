@@ -21,7 +21,7 @@ set -a; . ~/.claude/skills/static-site-publish/.env; set +a
 | `STATIC_SITE_PUBLIC_URL` | 给人看的站点 base URL(回复用户时用它拼链接) |
 | `STATIC_SITE_AGENT_URL` | agent 本机直连的 base URL(curl 验证页面可达性时用它) |
 
-三变量缺一不可;`.env` 缺失或未填时,提示使用者参照 `.env.example` 填写后再用。shell env 同名变量优先于 `.env`。
+三变量缺一不可;`.env` 缺失或未填时,提示使用者参照 `.env.example` 填写后再用。shell env 同名变量优先于 `.env`——因此若 shell 已设置了**部分**变量,不要整文件 `source`(会把缺失变量也覆写成 `.env` 值,破坏优先级),改为只对缺失的变量单独赋值。
 
 ## 2. 定位
 
