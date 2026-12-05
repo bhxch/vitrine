@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""publish 脚本测试(register/update/unregister/list,Task 1-2)。
+"""publish 脚本测试(register/update/unregister/list,Task 1-2;并发场景 Task 3)。
 
 纯标准库,直接运行:uv run --no-project python tests/test_publish.py
 断言用 assert;失败打印场景名,存在失败则最终 sys.exit(1)。
@@ -45,6 +45,19 @@ def run(publish: Path, args: list[str], *, root=None, env_extra=None) -> subproc
 
 def register_args(path: str) -> list[str]:
     return ["register", path, "--title", "测试标题", "--project", "demo"]
+
+
+def popen_register(publish: Path, args: list[str], root: Path) -> subprocess.Popen:
+    """以 Popen 启动一个 register 进程(env 规则同 run),用于并发场景。"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("STATIC_SITE_")}
+    env["STATIC_SITE_ROOT"] = str(root)
+    return subprocess.Popen(
+        [str(publish), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
 
 
 def db_paths(db: Path) -> list[str]:
@@ -227,6 +240,57 @@ def test_register_dash_path_conflict_rejected():
         ), "撞车时不得注册任何行"
 
 
+def test_register_concurrency_same_path():
+    """8 进程并发抢注同一 path:恰好 1 个 rc 0,其余 7 个 rc 1 且报已存在;db 恰一行。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        args = register_args("race-page")
+        procs = [popen_register(publish, args, root) for _ in range(8)]
+        results = [p.communicate() for p in procs]
+        codes = [p.returncode for p in procs]
+        winners = [i for i, code in enumerate(codes) if code == 0]
+        assert len(winners) == 1, (
+            f"期望恰好 1 个成功,实得 {len(winners)}: "
+            f"codes={codes} stderrs={[r[1] for r in results]}"
+        )
+        for i, (out, err) in enumerate(results):
+            if i in winners:
+                continue
+            assert codes[i] == 1, f"进程 {i} rc={codes[i]}(期望 1)stderr={err!r}"
+            assert "已存在" in err, f"进程 {i} stderr={err!r}"
+        conn = sqlite3.connect(root / "registry.db")
+        try:
+            rows = conn.execute("SELECT path FROM pages").fetchall()
+        finally:
+            conn.close()
+        assert len(rows) == 1, f"期望 db 恰一行,实得 {len(rows)}: {rows}"
+        assert rows[0][0] == "race-page", f"db 行 path={rows[0][0]!r}"
+
+
+def test_register_concurrency_different_paths():
+    """8 进程并发各注册不同 path:全部 rc 0(防过度串行/busy 失败),db 恰 8 行。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        paths = [f"multi-{i}" for i in range(8)]
+        procs = [popen_register(publish, register_args(p), root) for p in paths]
+        results = [p.communicate() for p in procs]
+        for i, p in enumerate(procs):
+            assert p.returncode == 0, (
+                f"path {paths[i]} rc={p.returncode} stderr={results[i][1]!r}"
+            )
+        conn = sqlite3.connect(root / "registry.db")
+        try:
+            rows = conn.execute("SELECT path FROM pages").fetchall()
+        finally:
+            conn.close()
+        assert len(rows) == 8, f"期望 db 恰 8 行,实得 {len(rows)}: {rows}"
+        assert {r[0] for r in rows} == set(paths), f"db 行集合不符: {rows}"
+
+
 def test_update_ok():
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -367,6 +431,8 @@ TESTS = [
     test_register_url_hint,
     test_register_option_first_order,
     test_register_dash_path_conflict_rejected,
+    test_register_concurrency_same_path,
+    test_register_concurrency_different_paths,
     test_update_ok,
     test_update_requires_field,
     test_update_missing_path,
