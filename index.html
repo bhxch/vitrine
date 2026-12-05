@@ -177,13 +177,22 @@ try {
 
   function renderFooter() {
     const at = localStorage.getItem('registryFetchedAt');
-    $footer.textContent = at ? '数据拉取于 ' + at : '浏览器缓存(未知拉取时间)';
+    $footer.textContent = at ? '数据拉取于 ' + fmtTime(at) + '(本地时区)' : '浏览器缓存(未知拉取时间)';
   }
 
   function showMessage(msg) {
     $table.hidden = true;
     $status.textContent = msg;
     $status.hidden = false;
+  }
+
+  // 时间显示:db 存 UTC ISO 8601,渲染为浏览器本地时区;悬停可见原始 UTC
+  function fmtTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return iso;
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+      ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
   function renderRows(rows) {
@@ -199,7 +208,12 @@ try {
       tr.appendChild(tdTitle);
       for (const key of ['path', 'project', 'created_at', 'updated_at']) {
         const td = document.createElement('td');
-        td.textContent = r[key];
+        if (key === 'created_at' || key === 'updated_at') {
+          td.textContent = fmtTime(r[key]);
+          td.title = 'UTC: ' + r[key];
+        } else {
+          td.textContent = r[key];
+        }
         tr.appendChild(td);
       }
       $rows.appendChild(tr);
