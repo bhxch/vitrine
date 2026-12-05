@@ -78,13 +78,13 @@ try {
     display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;
     margin: 0 0 .9rem;
   }
-  #controls select, #controls input {
+  #controls input {
     padding: .35rem .6rem; font-size: .9rem; color: inherit;
     border: 1px solid var(--input-border); border-radius: 6px;
     background: var(--input-bg);
   }
   #controls input { flex: 1 1 12rem; }
-  #controls select:hover, #controls input:hover { background: var(--input-hover); }
+  #controls input:hover { background: var(--input-hover); }
   .table-wrap {
     overflow-x: auto; -webkit-overflow-scrolling: touch;
     border: 1px solid var(--table-border); border-radius: 8px;
@@ -100,9 +100,34 @@ try {
   th { background: var(--th-bg); font-weight: 600; }
   tr:last-child td { border-bottom: none; }
   td a { color: var(--link); }
-  th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+  th.sortable {
+    cursor: pointer; user-select: none; white-space: nowrap; position: relative;
+  }
   th.sortable:hover { background: var(--th-hover); }
   th .arrow { font-size: .8em; margin-left: .2em; }
+  .filter-btn {
+    padding: 0 .05rem; margin-left: .18rem;
+    border: none; background: none; cursor: pointer;
+    color: var(--muted); vertical-align: middle; line-height: 1;
+  }
+  .filter-btn:hover { color: var(--fg); }
+  .filter-btn.active { color: var(--link); }
+  .filter-panel {
+    position: fixed; z-index: 1000;
+    min-width: 13rem; max-width: 18rem; max-height: 16rem; overflow: auto;
+    background: var(--table-bg); border: 1px solid var(--table-border);
+    border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .2);
+    padding: .4rem; font-size: .88rem; font-weight: 400; text-align: left;
+  }
+  .filter-panel-head { display: flex; gap: .4rem; margin-bottom: .3rem; }
+  .filter-panel-head button { padding: .15rem .5rem; font-size: .8rem; }
+  .filter-panel label {
+    display: flex; align-items: center; gap: .4rem;
+    padding: .2rem .35rem; cursor: pointer; border-radius: 4px; white-space: nowrap;
+  }
+  .filter-panel label:hover { background: var(--input-hover); }
+  .filter-count { margin-left: auto; color: var(--muted); font-size: .8rem; }
+  .filter-empty { color: var(--muted); padding: .3rem; }
   #status { padding: 1rem; text-align: center; color: var(--muted); }
   footer {
     max-width: 60rem; margin: 0 auto; padding: 1rem 1.5rem;
@@ -127,20 +152,17 @@ try {
 </header>
 <main>
   <div id="controls">
-    <select id="filter-project" aria-label="按项目筛选">
-      <option value="">全部项目</option>
-    </select>
     <input id="search" type="search" placeholder="搜索标题 / 路径 / 项目…" aria-label="搜索">
   </div>
   <div class="table-wrap">
   <table id="pages" hidden>
     <thead>
       <tr>
-        <th class="sortable" data-key="title">标题<span class="arrow"></span></th>
-        <th class="sortable" data-key="path">路径<span class="arrow"></span></th>
-        <th class="sortable" data-key="project">项目<span class="arrow"></span></th>
-        <th class="sortable" data-key="created_at">创建<span class="arrow"></span></th>
-        <th class="sortable" data-key="updated_at">修改<span class="arrow"></span></th>
+        <th class="sortable" data-key="title"><span>标题</span><span class="arrow"></span><button class="filter-btn" type="button" title="筛选" aria-label="筛选 标题"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M1 2h14L9.5 8.5V14l-3-1.5V8.5L1 2z" fill="currentColor"/></svg></button></th>
+        <th class="sortable" data-key="path"><span>路径</span><span class="arrow"></span><button class="filter-btn" type="button" title="筛选" aria-label="筛选 路径"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M1 2h14L9.5 8.5V14l-3-1.5V8.5L1 2z" fill="currentColor"/></svg></button></th>
+        <th class="sortable" data-key="project"><span>项目</span><span class="arrow"></span><button class="filter-btn" type="button" title="筛选" aria-label="筛选 项目"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M1 2h14L9.5 8.5V14l-3-1.5V8.5L1 2z" fill="currentColor"/></svg></button></th>
+        <th class="sortable" data-key="created_at"><span>创建</span><span class="arrow"></span><button class="filter-btn" type="button" title="筛选" aria-label="筛选 创建"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M1 2h14L9.5 8.5V14l-3-1.5V8.5L1 2z" fill="currentColor"/></svg></button></th>
+        <th class="sortable" data-key="updated_at"><span>修改</span><span class="arrow"></span><button class="filter-btn" type="button" title="筛选" aria-label="筛选 修改"><svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M1 2h14L9.5 8.5V14l-3-1.5V8.5L1 2z" fill="currentColor"/></svg></button></th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -223,12 +245,38 @@ try {
   }
 
   // ---- 排序与筛选(纯前端,数据已在内存) ----
+  // 列筛选:Excel 式——每列漏斗按钮点开勾选面板;null=不过滤;
+  // 时间列按天(YYYY-MM-DD)分组勾选;多列之间 AND 组合。
   const TEXT_KEYS = new Set(['title', 'path', 'project']);
+  const TIME_KEYS = new Set(['created_at', 'updated_at']);
+  const COL_KEYS = ['title', 'path', 'project', 'created_at', 'updated_at'];
   let allRows = [];
   let sortKey = 'updated_at';   // 默认:修改时间倒序(与 db 查询一致)
   let sortDir = 'desc';
-  let filterProject = '';
   let searchText = '';
+  const colFilters = {};        // key -> Set(选中值)| null
+  let openPanelKey = null;
+
+  function dayOf(iso) { return iso ? iso.slice(0, 10) : ''; }
+
+  function distinctValues(key) {
+    const counts = new Map();
+    for (const r of allRows) {
+      const v = TIME_KEYS.has(key) ? dayOf(r[key]) : (r[key] || '');
+      counts.set(v, (counts.get(v) || 0) + 1);
+    }
+    const arr = [...counts.entries()];
+    arr.sort((a, b) =>
+      TIME_KEYS.has(key) ? b[0].localeCompare(a[0]) : a[0].localeCompare(b[0]));
+    return arr;  // [值, 行数][]
+  }
+
+  function rowMatches(key, r) {
+    const sel = colFilters[key];
+    if (!sel) return true;
+    const v = TIME_KEYS.has(key) ? dayOf(r[key]) : (r[key] || '');
+    return sel.has(v);
+  }
 
   function updateSortIndicators() {
     for (const th of document.querySelectorAll('th.sortable')) {
@@ -237,9 +285,15 @@ try {
     }
   }
 
+  function updateFilterIndicators() {
+    for (const btn of document.querySelectorAll('.filter-btn')) {
+      btn.classList.toggle('active', !!colFilters[btn.closest('th').dataset.key]);
+    }
+  }
+
   function applyView() {
     let rows = allRows;
-    if (filterProject) rows = rows.filter(r => r.project === filterProject);
+    for (const key of COL_KEYS) rows = rows.filter(r => rowMatches(key, r));
     if (searchText) {
       const q = searchText.toLowerCase();
       rows = rows.filter(r =>
@@ -260,28 +314,81 @@ try {
     renderRows(rows);
   }
 
-  function populateProjectFilter() {
-    const $sel = document.getElementById('filter-project');
-    const projects = [...new Set(allRows.map(r => r.project))].sort();
-    const current = filterProject;
-    $sel.textContent = '';
-    const optAll = document.createElement('option');
-    optAll.value = '';
-    optAll.textContent = '全部项目';
-    $sel.appendChild(optAll);
-    for (const p of projects) {
-      const opt = document.createElement('option');
-      opt.value = p;
-      opt.textContent = p;
-      $sel.appendChild(opt);
+  function closePanel() {
+    document.querySelectorAll('.filter-panel').forEach(p => p.remove());
+    openPanelKey = null;
+  }
+
+  function togglePanel(key, btn) {
+    if (openPanelKey === key) { closePanel(); return; }
+    closePanel();
+    openPanelKey = key;
+    const panel = document.createElement('div');
+    panel.className = 'filter-panel';
+    const head = document.createElement('div');
+    head.className = 'filter-panel-head';
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.textContent = '全选';
+    const noneBtn = document.createElement('button');
+    noneBtn.type = 'button';
+    noneBtn.textContent = '清空';
+    head.append(allBtn, noneBtn);
+    panel.appendChild(head);
+    const values = distinctValues(key);
+    if (!values.length) {
+      const empty = document.createElement('div');
+      empty.className = 'filter-empty';
+      empty.textContent = '无数据';
+      panel.appendChild(empty);
     }
-    // 保持已有选择;所选项目不再存在时回落到"全部项目"
-    filterProject = projects.includes(current) ? current : '';
-    $sel.value = filterProject;
+    for (const [v, n] of values) {
+      const label = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !colFilters[key] || colFilters[key].has(v);
+      cb.addEventListener('change', () => {
+        if (cb.checked) {
+          if (colFilters[key]) colFilters[key].add(v);
+        } else {
+          if (!colFilters[key]) {
+            colFilters[key] = new Set(values.map(e => e[0]));
+          }
+          colFilters[key].delete(v);
+          if (!colFilters[key].size) colFilters[key] = null;
+        }
+        updateFilterIndicators();
+        applyView();
+      });
+      const text = document.createElement('span');
+      text.textContent = TIME_KEYS.has(key) ? v : (v || '(空)');
+      const cnt = document.createElement('span');
+      cnt.className = 'filter-count';
+      cnt.textContent = String(n);
+      label.append(cb, text, cnt);
+      panel.appendChild(label);
+    }
+    allBtn.addEventListener('click', () => {
+      colFilters[key] = null;
+      closePanel();
+      updateFilterIndicators();
+      applyView();
+    });
+    noneBtn.addEventListener('click', () => {
+      colFilters[key] = new Set();
+      closePanel();
+      updateFilterIndicators();
+      applyView();
+    });
+    const rect = btn.getBoundingClientRect();
+    panel.style.top = rect.bottom + 4 + 'px';
+    panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 230)) + 'px';
+    document.body.appendChild(panel);
   }
 
   for (const th of document.querySelectorAll('th.sortable')) {
-    th.addEventListener('click', () => {
+    th.addEventListener('click', e => {
+      if (e.target.closest('.filter-btn')) return;  // 漏斗按钮不触发排序
       const key = th.dataset.key;
       if (sortKey === key) {
         sortDir = sortDir === 'asc' ? 'desc' : 'asc';
@@ -292,9 +399,16 @@ try {
       applyView();
     });
   }
-  document.getElementById('filter-project').addEventListener('change', e => {
-    filterProject = e.target.value;
-    applyView();
+  for (const btn of document.querySelectorAll('.filter-btn')) {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      togglePanel(btn.closest('th').dataset.key, btn);
+    });
+  }
+  document.addEventListener('click', e => {
+    if (openPanelKey !== null &&
+        !e.target.closest('.filter-panel') &&
+        !e.target.closest('.filter-btn')) closePanel();
   });
   document.getElementById('search').addEventListener('input', e => {
     searchText = e.target.value.trim();
@@ -334,7 +448,6 @@ try {
       }
       const SQL = await getSQL();  // wasm 加载失败由此抛错,落入下方 catch
       allRows = readRows(new Uint8Array(await res.arrayBuffer()), SQL);
-      populateProjectFilter();
       applyView();
       if (force) {
         localStorage.setItem('registryFetchedAt', new Date().toISOString());

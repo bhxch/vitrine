@@ -74,9 +74,15 @@ BASE="http://127.0.0.1:${PORT}"
 BASE_NODB="http://127.0.0.1:${NO_DB_PORT}"
 
 wait_up() {
-  local url="$1" name="$2" i
+  # 连续 3 次 200 才算就绪:容器启动初期偶发瞬时非 200/空响应,单次 200 不可靠
+  local url="$1" name="$2" i j code ok
   for i in $(seq 1 60); do
-    if curl -s -o /dev/null --max-time 2 "$url"; then return 0; fi
+    ok=0
+    for j in 1 2 3; do
+      code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$url" 2>/dev/null)
+      if [ "$code" = "200" ]; then ok=$((ok + 1)); sleep 0.1; else ok=0; break; fi
+    done
+    [ "$ok" = 3 ] && return 0
     sleep 0.5
   done
   podman logs "$name" >&2 || true
@@ -93,8 +99,11 @@ assert_status() {
   pass "$desc → $got"
 }
 assert_body() {
-  local desc="$1" url="$2" needle="$3"
-  curl -s --max-time 5 "$url" | grep -q -- "$needle" \
+  local desc="$1" url="$2" needle="$3" body
+  # 不用 curl|grep -q:pipefail 下 grep -q 提前退出会让 curl 吃 SIGPIPE(23),
+  # 管道被误判失败;先取 body 再对 herestring 匹配
+  body=$(curl -s --max-time 5 "$url") || fail "$desc:请求失败"
+  grep -q -- "$needle" <<<"$body" \
     || fail "$desc:body 未含「$needle」"
   pass "$desc body 含「$needle」"
 }
