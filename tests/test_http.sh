@@ -23,10 +23,14 @@ cleanup() {
   podman rm -f "$NAME_MAIN" "$NAME_NODB" >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
+
+if [ "$PORT" = "$NO_DB_PORT" ]; then
+  fail "STATIC_HTTP_TEST_PORT=$PORT 与无 db 容器端口 $NO_DB_PORT 撞车,请换端口"
+fi
 
 # ---- 准备两个站点目录:主站点(index+vendor+db+页面);无 db 站点(index+vendor)----
 mkdir -p "$SITE" "$SITE_NODB"
