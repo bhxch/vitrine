@@ -443,30 +443,72 @@ try {
     }
   }
 
-  async function loadRegistry(force) {
-    // 默认缓存模式:首载与点刷新都走浏览器 HTTP 缓存语义;
-    // 强拉仅在刷新按钮:URL 加时间戳绕过缓存
-    const url = force ? 'registry.db?t=' + Date.now() : 'registry.db';
+  // ---- 数据加载与缓存 ----
+  // db 读取走 Cache Storage(浏览器持久缓存),HTTP 缓存不再参与:
+  //   加载:有快照 → 零网络直出(刷新页面不重拉 sqlite);无快照 → 网络拉取并写入
+  //   "刷新数据"按钮 → 时间戳 + no-store 强拉最新 → 渲染并回写快照,
+  //   因此强拉后刷新页面看到的就是刚拉到的新数据
+  const DB_URL = 'registry.db';
+  const DB_CACHE = 'registry-db-v1';
+
+  async function readCachedDB() {
+    if (!('caches' in window)) return null;
     try {
-      const res = await fetch(url);
+      return (await caches.open(DB_CACHE)).match(DB_URL) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function storeCachedDB(resp) {
+    if (!('caches' in window)) return;
+    try {
+      await (await caches.open(DB_CACHE)).put(DB_URL, resp);
+    } catch (e) {}
+  }
+
+  async function renderDB(bytes) {
+    const SQL = await getSQL();  // wasm 加载失败由此抛错,由调用方处理
+    allRows = readRows(bytes, SQL);
+    applyView();
+  }
+
+  let showing = false;  // 本会话是否已有数据在屏(决定失败时是否打扰)
+
+  async function loadRegistry(force) {
+    let res;
+    try {
+      if (!force) {
+        const cached = await readCachedDB();
+        if (cached) {
+          await renderDB(new Uint8Array(await cached.arrayBuffer()));
+          showing = true;
+          return;                      // 快照命中:零网络,直接返回
+        }
+      }
+      res = await fetch(DB_URL + (force ? '?t=' + Date.now() : ''),
+        force ? { cache: 'no-store' } : undefined);
       if (!res.ok) {
-        showMessage(res.status === 404
-          ? '暂无托管页面'
-          : '数据拉取失败(HTTP ' + res.status + '),请点刷新重试');
-        return;
+        const e = new Error('HTTP ' + res.status);
+        e.status = res.status;
+        throw e;
       }
-      const SQL = await getSQL();  // wasm 加载失败由此抛错,落入下方 catch
-      allRows = readRows(new Uint8Array(await res.arrayBuffer()), SQL);
-      applyView();
-      if (force) {
-        localStorage.setItem('registryFetchedAt', new Date().toISOString());
-        renderFooter();
-      }
+      const copy = res.clone();
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      await renderDB(bytes);           // 新数据解析失败会在此抛出,不污染缓存
+      showing = true;
+      await storeCachedDB(copy);       // 回写快照:下次加载(含刷新页面)直接用新数据
+      localStorage.setItem('registryFetchedAt', new Date().toISOString());
+      renderFooter();
     } catch (err) {
-      // fetch 网络错误是 TypeError;其余(wasm 加载、解析)按解析失败处理
-      showMessage(err instanceof TypeError
-        ? '数据拉取失败,请点刷新重试'
-        : '数据解析失败,请点刷新重试');
+      if (showing) return;             // 已有数据在屏:后台失败不打扰
+      if (err instanceof TypeError) {
+        showMessage('数据拉取失败,请点刷新重试');
+      } else if (err.status === 404) {
+        showMessage('暂无托管页面');
+      } else {
+        showMessage('数据解析失败,请点刷新重试');
+      }
     }
   }
 
