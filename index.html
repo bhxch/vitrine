@@ -4,70 +4,115 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>静态站点目录</title>
+<script>
+// 防闪烁:渲染前先应用已保存的主题(localStorage -> data-theme)
+try {
+  var t = localStorage.getItem('theme');
+  if (t === 'light' || t === 'dark' || t === 'amoled')
+    document.documentElement.dataset.theme = t;
+} catch (e) {}
+</script>
 <style>
-  :root { color-scheme: light dark; }
+  /* ---- 主题令牌:浅色为默认,深色/AMOLED 为显式覆盖;自动=跟随系统 ---- */
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9; --fg: #1c1e21;
+    --table-bg: #fff; --table-border: #d9dde3;
+    --th-bg: #eef0f3; --th-hover: #e2e5ea; --row-border: #e5e8ec;
+    --btn-bg: #fff; --btn-border: #9aa0a6; --btn-hover: #eceef1;
+    --input-bg: #fff; --input-border: #9aa0a6; --input-hover: #eceef1;
+    --link: #0b57d0; --muted: #666; --faint: #80868b;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1b1b1f; --fg: #e3e3e6;
+    --table-bg: #232327; --table-border: #3c4043;
+    --th-bg: #2b2b30; --th-hover: #33363c; --row-border: #33353a;
+    --btn-bg: #2b2b30; --btn-border: #5f6368; --btn-hover: #3c4043;
+    --input-bg: #2b2b30; --input-border: #5f6368; --input-hover: #3c4043;
+    --link: #8ab4f8; --muted: #9aa0a6; --faint: #9aa0a6;
+  }
+  :root[data-theme="amoled"] {
+    color-scheme: dark;
+    --bg: #000; --fg: #e3e3e6;
+    --table-bg: #0b0b0d; --table-border: #242629;
+    --th-bg: #101114; --th-hover: #181a1d; --row-border: #1e2023;
+    --btn-bg: #101114; --btn-border: #33363b; --btn-hover: #181a1d;
+    --input-bg: #101114; --input-border: #33363b; --input-hover: #181a1d;
+    --link: #8ab4f8; --muted: #9aa0a6; --faint: #8a8f94;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {  /* 自动:未显式选择时跟随系统 */
+      color-scheme: dark;
+      --bg: #1b1b1f; --fg: #e3e3e6;
+      --table-bg: #232327; --table-border: #3c4043;
+      --th-bg: #2b2b30; --th-hover: #33363c; --row-border: #33353a;
+      --btn-bg: #2b2b30; --btn-border: #5f6368; --btn-hover: #3c4043;
+      --input-bg: #2b2b30; --input-border: #5f6368; --input-hover: #3c4043;
+      --link: #8ab4f8; --muted: #9aa0a6; --faint: #9aa0a6;
+    }
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font-family: system-ui, -apple-system, "Segoe UI", Roboto,
       "PingFang SC", "Microsoft YaHei", sans-serif;
-    background: #f6f7f9;
-    color: #1c1e21;
+    background: var(--bg);
+    color: var(--fg);
   }
   header {
     max-width: 60rem; margin: 0 auto;
     padding: 1.25rem 1.5rem;
     display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   }
+  .header-actions { display: flex; gap: .5rem; }
   h1 { font-size: 1.4rem; margin: 0; }
   button {
     padding: .4rem .9rem; font-size: .9rem; cursor: pointer;
-    border: 1px solid #9aa0a6; border-radius: 6px;
-    background: #fff; color: inherit;
+    border: 1px solid var(--btn-border); border-radius: 6px;
+    background: var(--btn-bg); color: inherit;
   }
-  button:hover { background: #eceef1; }
+  button:hover { background: var(--btn-hover); }
   main { max-width: 60rem; margin: 0 auto; padding: 0 1.5rem 2rem; }
-  table {
-    width: 100%; border-collapse: collapse;
-    background: #fff; border: 1px solid #d9dde3; border-radius: 8px;
-  }
-  th, td {
-    text-align: left; padding: .55rem .75rem;
-    border-bottom: 1px solid #e5e8ec; font-size: .92rem;
-  }
-  th { background: #eef0f3; font-weight: 600; }
-  tr:last-child td { border-bottom: none; }
-  td a { color: #0b57d0; }
   #controls {
     display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;
     margin: 0 0 .9rem;
   }
   #controls select, #controls input {
     padding: .35rem .6rem; font-size: .9rem; color: inherit;
-    border: 1px solid #9aa0a6; border-radius: 6px; background: #fff;
+    border: 1px solid var(--input-border); border-radius: 6px;
+    background: var(--input-bg);
   }
   #controls input { flex: 1 1 12rem; }
-  #controls select:hover, #controls input:hover { background: #eceef1; }
+  #controls select:hover, #controls input:hover { background: var(--input-hover); }
+  .table-wrap {
+    overflow-x: auto; -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--table-border); border-radius: 8px;
+  }
+  table {
+    width: 100%; min-width: 42rem; border-collapse: collapse;
+    background: var(--table-bg);
+  }
+  th, td {
+    text-align: left; padding: .55rem .75rem;
+    border-bottom: 1px solid var(--row-border); font-size: .92rem;
+  }
+  th { background: var(--th-bg); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  td a { color: var(--link); }
   th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
-  th.sortable:hover { background: #e2e5ea; }
+  th.sortable:hover { background: var(--th-hover); }
   th .arrow { font-size: .8em; margin-left: .2em; }
-  #status { padding: 1rem; text-align: center; color: #666; }
+  #status { padding: 1rem; text-align: center; color: var(--muted); }
   footer {
     max-width: 60rem; margin: 0 auto; padding: 1rem 1.5rem;
-    color: #80868b; font-size: .85rem;
+    color: var(--faint); font-size: .85rem;
   }
   noscript p { color: #b3261e; padding: 1rem; text-align: center; }
-  @media (prefers-color-scheme: dark) {
-    body { background: #1b1b1f; color: #e3e3e6; }
-    table { background: #232327; border-color: #3c4043; }
-    th { background: #2b2b30; }
-    th.sortable:hover { background: #33363c; }
-    #controls select, #controls input { background: #2b2b30; border-color: #5f6368; }
-    #controls select:hover, #controls input:hover { background: #3c4043; }
-    th, td { border-color: #33353a; }
-    button { background: #2b2b30; border-color: #5f6368; }
-    button:hover { background: #3c4043; }
-    td a { color: #8ab4f8; }
+  @media (max-width: 48rem) {
+    header { padding: 1rem; flex-wrap: wrap; }
+    main { padding: 0 1rem 1.5rem; }
+    footer { padding: 1rem; }
   }
 </style>
 </head>
@@ -75,7 +120,10 @@
 <noscript><p>本站点需要启用 JavaScript 才能读取 registry.db 并渲染页面列表。</p></noscript>
 <header>
   <h1>静态站点目录</h1>
-  <button id="refresh" type="button">刷新数据</button>
+  <div class="header-actions">
+    <button id="theme" type="button" title="切换主题(自动 → 浅色 → 深色 → AMOLED)">主题:自动</button>
+    <button id="refresh" type="button">刷新数据</button>
+  </div>
 </header>
 <main>
   <div id="controls">
@@ -84,6 +132,7 @@
     </select>
     <input id="search" type="search" placeholder="搜索标题 / 路径 / 项目…" aria-label="搜索">
   </div>
+  <div class="table-wrap">
   <table id="pages" hidden>
     <thead>
       <tr>
@@ -96,6 +145,7 @@
     </thead>
     <tbody id="rows"></tbody>
   </table>
+  </div>
   <p id="status">加载中…</p>
 </main>
 <footer id="fetched-at"></footer>
@@ -286,6 +336,26 @@
 
   document.getElementById('refresh').addEventListener('click', () => {
     loadRegistry(true);
+  });
+
+  // ---- 主题:自动 → 浅色 → 深色 → AMOLED 循环,localStorage 持久化 ----
+  const THEMES = ['auto', 'light', 'dark', 'amoled'];
+  const THEME_LABELS = {
+    auto: '主题:自动', light: '主题:浅色', dark: '主题:深色', amoled: '主题:AMOLED',
+  };
+  function applyTheme(t) {
+    if (t === 'auto') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = t;
+    document.getElementById('theme').textContent = THEME_LABELS[t];
+  }
+  const savedTheme = localStorage.getItem('theme');
+  applyTheme(THEMES.includes(savedTheme) ? savedTheme : 'auto');
+  document.getElementById('theme').addEventListener('click', () => {
+    const cur = localStorage.getItem('theme');
+    const idx = THEMES.includes(cur) ? THEMES.indexOf(cur) : 0;
+    const next = THEMES[(idx + 1) % THEMES.length];
+    localStorage.setItem('theme', next);
+    applyTheme(next);
   });
 
   renderFooter();
