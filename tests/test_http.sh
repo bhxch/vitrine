@@ -105,6 +105,15 @@ hdr=$(curl -s -D - -o /dev/null --max-time 5 "$BASE/registry.db" | tr -d '\r' \
   || fail "GET /registry.db 缓存头不符:got=[$hdr]"
 pass "GET /registry.db 缓存头 = public, max-age=86400"
 
+assert_status "GET /vendor/sqljs/sql-wasm.wasm" \
+  "$BASE/vendor/sqljs/sql-wasm.wasm" 200
+
+hdr=$(curl -s -D - -o /dev/null --max-time 5 "$BASE/vendor/sqljs/sql-wasm.wasm" | tr -d '\r' \
+      | grep -i '^cache-control:' || true)
+[ "$hdr" = "Cache-Control: public, max-age=604800, immutable" ] \
+  || fail "GET /vendor/sqljs/sql-wasm.wasm 缓存头不符:got=[$hdr]"
+pass "GET /vendor/sqljs/sql-wasm.wasm 缓存头 = public, max-age=604800, immutable"
+
 assert_status "GET /smoke-test/"  "$BASE/smoke-test/"  200
 assert_body   "GET /smoke-test/"  "$BASE/smoke-test/"  "冒烟"
 assert_status "GET /.git/config"  "$BASE/.git/config"  403

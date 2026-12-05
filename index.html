@@ -80,11 +80,19 @@
   const $rows = document.getElementById('rows');
   const $footer = document.getElementById('fetched-at');
 
-  // sql.js 只初始化一次(wasm 由浏览器按 immutable 缓存),失败走解析异常分支
+  // sql.js 只初始化一次(wasm 由浏览器按 immutable 缓存);
+  // init 失败时把 sqlPromise 置回 null,下次点刷新重新 init。
+  // 注意:sql-wasm.js 把失败 promise 也缓存在全局 initSqlJsPromise 里
+  // (其源码 TODO 注释自证此变量为全局),不清掉则重新 init 只会
+  // 拿到同一个 rejected 结果,故须一并重置(vendor 文件本身不动)
   let sqlPromise = null;
   function getSQL() {
     if (!sqlPromise) {
       sqlPromise = initSqlJs({ locateFile: f => 'vendor/sqljs/' + f });
+      sqlPromise.catch(() => {
+        sqlPromise = null;
+        window.initSqlJsPromise = undefined;
+      });
     }
     return sqlPromise;
   }
@@ -148,7 +156,9 @@
     try {
       const res = await fetch(url);
       if (!res.ok) {
-        showMessage('暂无托管页面');
+        showMessage(res.status === 404
+          ? '暂无托管页面'
+          : '数据拉取失败(HTTP ' + res.status + '),请点刷新重试');
         return;
       }
       const SQL = await getSQL();  // wasm 加载失败由此抛错,落入下方 catch
