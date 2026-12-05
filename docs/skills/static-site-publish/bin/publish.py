@@ -2,14 +2,16 @@
 """静态目录站点发布脚本。纯标准库;由同目录 publish.sh 经 uv run 调起。
 
 配置读取顺序:shell env 优先,脚本同目录 .env 兜底(不覆盖已存在的 shell env)。
-退出码:0 成功;1 业务失败(冲突 / slug 非法);2 配置错误(STATIC_SITE_ROOT 未配置)。
+退出码:0 成功;1 业务失败(冲突 / path 不存在 / 缺字段);2 配置错误(STATIC_SITE_ROOT 未配置)。
 """
 
 import argparse
+import json
 import os
 import re
 import sqlite3
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -137,6 +139,104 @@ def cmd_register(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_update(args: argparse.Namespace) -> int:
+    if args.title is None and args.project is None:
+        print("错误:update 至少指定 --title 与 --project 之一", file=sys.stderr)
+        return 1
+    root = resolve_root()
+    conn = connect_db(root)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT 1 FROM pages WHERE path=?", (args.path,)).fetchone()
+        if not row:
+            conn.execute("ROLLBACK")
+            print(f"错误:path「{args.path}」不存在,无法更新", file=sys.stderr)
+            return 1
+        sets: list[str] = []
+        params: list[str] = []
+        if args.title is not None:
+            sets.append("title=?")
+            params.append(args.title)
+        if args.project is not None:
+            sets.append("project=?")
+            params.append(args.project)
+        params.append(now_iso())
+        params.append(args.path)
+        conn.execute(
+            f"UPDATE pages SET {', '.join(sets)}, updated_at=? WHERE path=?", params
+        )
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    print(f"已更新: {args.path}")
+    return 0
+
+
+def cmd_unregister(args: argparse.Namespace) -> int:
+    root = resolve_root()
+    conn = connect_db(root)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT 1 FROM pages WHERE path=?", (args.path,)).fetchone()
+        if not row:
+            conn.execute("ROLLBACK")
+            print(f"错误:path「{args.path}」不存在,无法注销", file=sys.stderr)
+            return 1
+        conn.execute("DELETE FROM pages WHERE path=?", (args.path,))
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    print(f"已注销: {args.path}")
+    print(f"页面目录需自行删除: {root / args.path}")
+    return 0
+
+
+def _display_width(text: str) -> int:
+    """终端显示宽度:CJK 全角字符计 2,其余计 1。"""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def _pad(text: str, width: int) -> str:
+    return text + " " * max(0, width - _display_width(text))
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    root = resolve_root()
+    rows: list[tuple] = []
+    db_file = root / DB_NAME
+    if db_file.is_file():  # 裁决:list 不得自动创建 db,仅读已存在的库文件
+        conn = sqlite3.connect(db_file, timeout=5, isolation_level=None)
+        try:
+            conn.execute("PRAGMA busy_timeout=5000")
+            has_pages = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pages'"
+            ).fetchone()
+            if has_pages:  # 库文件存在但尚无表(如 0 字节)同样按空处理
+                sql = "SELECT path, title, project, created_at, updated_at FROM pages"
+                params: tuple = ()
+                if args.project is not None:
+                    sql += " WHERE project=?"
+                    params = (args.project,)
+                rows = conn.execute(sql + " ORDER BY updated_at DESC", params).fetchall()
+        finally:
+            conn.close()
+    if args.json:
+        keys = ("path", "title", "project", "created_at", "updated_at")
+        print(json.dumps([dict(zip(keys, row)) for row in rows], ensure_ascii=False))
+        return 0
+    if not rows:
+        print("无记录")
+        return 0
+    headers = ("路径", "标题", "项目", "创建时间", "更新时间")
+    grid = [headers, *(tuple(str(cell) for cell in row) for row in rows)]
+    widths = [max(_display_width(row[i]) for row in grid) for i in range(len(headers))]
+    for idx, row in enumerate(grid):
+        print("  ".join(_pad(row[i], widths[i]) for i in range(len(headers))).rstrip())
+        if idx == 0:
+            print("  ".join("-" * w for w in widths))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_env()
     rest, forced_path = pop_leading_path(
@@ -154,6 +254,25 @@ def main(argv: list[str] | None = None) -> int:
     p_register.add_argument("--title", required=True, help="页面标题")
     p_register.add_argument("--project", required=True, help="所属项目名")
     p_register.set_defaults(func=cmd_register)
+
+    p_update = sub.add_parser("update", help="更新已注册页面的标题或项目")
+    p_update.add_argument("path", nargs="?", default=None, help="已注册的页面 path")
+    p_update.add_argument(
+        "--title", default=None, help="新标题(与 --project 至少指定一个)"
+    )
+    p_update.add_argument(
+        "--project", default=None, help="新项目名(与 --title 至少指定一个)"
+    )
+    p_update.set_defaults(func=cmd_update)
+
+    p_unregister = sub.add_parser("unregister", help="注销已注册页面(不删页面目录)")
+    p_unregister.add_argument("path", nargs="?", default=None, help="已注册的页面 path")
+    p_unregister.set_defaults(func=cmd_unregister)
+
+    p_list = sub.add_parser("list", help="列出已注册页面(按更新时间倒序)")
+    p_list.add_argument("--project", default=None, help="仅列出该项目的页面")
+    p_list.add_argument("--json", action="store_true", help="输出 JSON 数组")
+    p_list.set_defaults(func=cmd_list)
 
     args = parser.parse_args(rest)
     if "path" in vars(args):

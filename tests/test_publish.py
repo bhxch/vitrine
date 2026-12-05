@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""publish 脚本测试(register 部分,Task 1)。
+"""publish 脚本测试(register/update/unregister/list,Task 1-2)。
 
 纯标准库,直接运行:uv run --no-project python tests/test_publish.py
 断言用 assert;失败打印场景名,存在失败则最终 sys.exit(1)。
 所有调用均为 CLI 黑盒(subprocess 跑 publish.sh),不经 import。
 """
 
+import json
 import os
 import re
 import shutil
@@ -226,6 +227,136 @@ def test_register_dash_path_conflict_rejected():
         ), "撞车时不得注册任何行"
 
 
+def test_update_ok():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        assert run(publish, register_args("upd-page"), root=root).returncode == 0
+        r = run(publish, ["update", "upd-page", "--title", "新标题"], root=root)
+        assert r.returncode == 0, f"rc={r.returncode} stderr={r.stderr}"
+        conn = sqlite3.connect(root / "registry.db")
+        try:
+            row = conn.execute(
+                "SELECT title, project, created_at, updated_at FROM pages"
+                " WHERE path='upd-page'"
+            ).fetchone()
+        finally:
+            conn.close()
+        assert row is not None, "更新后行丢失"
+        title, project, created_at, updated_at = row
+        assert title == "新标题", f"title={title!r}"
+        assert project == "demo", f"project 不应被改动: {project!r}"
+        assert updated_at >= created_at, (
+            f"updated_at={updated_at} < created_at={created_at}"
+        )
+        assert TS_RE.fullmatch(updated_at), f"updated_at 格式不对: {updated_at}"
+        # 只给 --project 同理:title 不动,project 变,updated_at 刷新
+        r2 = run(publish, ["update", "upd-page", "--project", "web"], root=root)
+        assert r2.returncode == 0, f"rc={r2.returncode} stderr={r2.stderr}"
+        conn = sqlite3.connect(root / "registry.db")
+        try:
+            row2 = conn.execute(
+                "SELECT title, project, created_at, updated_at FROM pages"
+                " WHERE path='upd-page'"
+            ).fetchone()
+        finally:
+            conn.close()
+        title2, project2, created_at2, updated_at2 = row2
+        assert title2 == "新标题", f"title 不应被改动: {title2!r}"
+        assert project2 == "web", f"project={project2!r}"
+        assert updated_at2 >= created_at2, (
+            f"updated_at={updated_at2} < created_at={created_at2}"
+        )
+
+
+def test_update_requires_field():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        assert run(publish, register_args("need-field"), root=root).returncode == 0
+        r = run(publish, ["update", "need-field"], root=root)
+        assert r.returncode == 1, f"rc={r.returncode} stderr={r.stderr}"
+        assert "至少指定" in r.stderr, f"stderr={r.stderr!r}"
+        assert db_paths(root / "registry.db") == ["need-field"], "拒绝时不得改库"
+
+
+def test_update_missing_path():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        assert run(publish, register_args("real-page"), root=root).returncode == 0
+        r = run(publish, ["update", "ghost-page", "--title", "t"], root=root)
+        assert r.returncode == 1, f"rc={r.returncode} stderr={r.stderr}"
+        assert "不存在" in r.stderr, f"stderr={r.stderr!r}"
+        assert db_paths(root / "registry.db") == ["real-page"], "不存在时不得改库"
+
+
+def test_unregister_ok():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        assert run(publish, register_args("bye-page"), root=root).returncode == 0
+        r = run(publish, ["unregister", "bye-page"], root=root)
+        assert r.returncode == 0, f"rc={r.returncode} stderr={r.stderr}"
+        assert "页面目录需自行删除" in r.stdout, f"stdout={r.stdout!r}"
+        assert str(root / "bye-page") in r.stdout, f"stdout 应含目录路径: {r.stdout!r}"
+        assert db_paths(root / "registry.db") == [], "行未删除"
+        r2 = run(publish, ["unregister", "bye-page"], root=root)
+        assert r2.returncode == 1, f"二次注销 rc={r2.returncode} stderr={r2.stderr}"
+        assert "不存在" in r2.stderr, f"stderr={r2.stderr!r}"
+
+
+def test_list_json_and_filter():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        for path_, project in (("pa", "demo"), ("pb", "web"), ("pc", "demo")):
+            args = ["register", path_, "--title", f"{path_} 标题", "--project", project]
+            assert run(publish, args, root=root).returncode == 0, path_
+        # 直接改 updated_at 为互不相同定值:pa 最新,pc 最旧
+        conn = sqlite3.connect(root / "registry.db")
+        try:
+            for path_, ts in (
+                ("pa", "2026-01-03T00:00:00Z"),
+                ("pb", "2026-01-02T00:00:00Z"),
+                ("pc", "2026-01-01T00:00:00Z"),
+            ):
+                conn.execute("UPDATE pages SET updated_at=? WHERE path=?", (ts, path_))
+            conn.commit()
+        finally:
+            conn.close()
+        r = run(publish, ["list", "--json"], root=root)
+        assert r.returncode == 0, f"rc={r.returncode} stderr={r.stderr}"
+        data = json.loads(r.stdout)
+        assert isinstance(data, list) and len(data) == 3, f"json={r.stdout!r}"
+        assert [e["path"] for e in data] == ["pa", "pb", "pc"], f"顺序错误: {data}"
+        assert data[0]["updated_at"] == "2026-01-03T00:00:00Z", f"updated_at={data[0]!r}"
+        for e in data:
+            assert list(e.keys()) == [
+                "path", "title", "project", "created_at", "updated_at",
+            ], f"键不精确: {list(e.keys())}"
+        r2 = run(publish, ["list", "--project", "demo", "--json"], root=root)
+        assert r2.returncode == 0, f"rc={r2.returncode} stderr={r2.stderr}"
+        demo = json.loads(r2.stdout)
+        assert [e["path"] for e in demo] == ["pa", "pc"], f"过滤错误: {demo}"
+        # 默认人类可读表:rc 0 且含所有 path
+        r3 = run(publish, ["list"], root=root)
+        assert r3.returncode == 0, f"rc={r3.returncode} stderr={r3.stderr}"
+        for path_ in ("pa", "pb", "pc"):
+            assert path_ in r3.stdout, f"表格缺 {path_}: {r3.stdout!r}"
+        # 无 db 的新 root:rc 0,--json 输出 [],且不得自动创建 db(裁决 R2)
+        empty_root = tmp / "empty"
+        r4 = run(publish, ["list", "--json"], root=empty_root)
+        assert r4.returncode == 0, f"rc={r4.returncode} stderr={r4.stderr}"
+        assert json.loads(r4.stdout) == [], f"应为空数组: {r4.stdout!r}"
+        assert not (empty_root / "registry.db").exists(), "list 不得自动创建 db"
+
+
 TESTS = [
     test_register_ok,
     test_register_conflict,
@@ -236,6 +367,11 @@ TESTS = [
     test_register_url_hint,
     test_register_option_first_order,
     test_register_dash_path_conflict_rejected,
+    test_update_ok,
+    test_update_requires_field,
+    test_update_missing_path,
+    test_unregister_ok,
+    test_list_json_and_filter,
 ]
 
 
