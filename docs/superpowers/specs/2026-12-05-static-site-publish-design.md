@@ -107,7 +107,11 @@ CREATE TABLE IF NOT EXISTS pages (
 );
 ```
 
-- 连接一律设 `busy_timeout=5000`;事务用 `BEGIN IMMEDIATE` 串行化注册。
+- **并发正确性(硬要求)**:多个 agent 同时 `register` 同一 path 时,必须恰好一个成功、其余以明确的"冲突"退出码失败,不产生重复行、不损坏 db。为此:
+  - 连接一律设 `busy_timeout`(默认 5000ms,够用;单次注册事务毫秒级);
+  - 事务必须显式 `BEGIN IMMEDIATE`(python 侧 `isolation_level=None` 关闭隐式事务管理,手动 BEGIN IMMEDIATE)——先拿写锁再查重,后到者会在 busy_timeout 内排队,轮到时查到已存在行而失败;**禁止用延迟事务(BEGIN 后先 SELECT 再升级写锁)**,该路径存在锁升级死锁,busy_timeout 不生效;
+  - `path TEXT PRIMARY KEY` 兜底唯一性,应用层错误信息优先于约束报错;
+  - builder 必须交付并发测试:N 个进程并行 register 同一 path,断言恰好一成一败、其余退出码一致且输出冲突信息。
 - **journal 模式保持默认(DELETE)**,禁止 WAL——静态下发的必须是单个自洽文件,WAL 未 checkpoint 时内容会丢。
 - 时间由脚本生成(`datetime.now(timezone.utc)`),agent 不传时间。
 
@@ -151,6 +155,7 @@ server {
 - db 走 HTTP 缓存(max-age=86400 + nginx 自带 ETag/Last-Modified):日常访问直接命中缓存;浏览器普通刷新(F5)只发条件请求,收到 304,**不重新下载文件体**——满足"浏览器刷新也不重拉 sqlite"。
 - 首页初始加载:`fetch('registry.db')`(默认缓存模式,吃 HTTP 缓存),sql.js 解析后渲染列表(按 updated_at 倒序):标题(链接到 `/<path>`)、path、项目名、创建/修改时间。
 - "刷新数据"按钮:`fetch('registry.db?t=' + Date.now())` 绕过缓存强拉最新;成功后写 `localStorage['registryFetchedAt'] = <ISO 时间>`。
+- 已知小概率竞态:浏览器 fetch 恰逢脚本 COMMIT 瞬间,可能拿到中间态字节导致 sql.js 解析失败(回滚日志模式下写入窗口极短)。前端必须优雅降级:解析失败时显示"数据解析失败,请点刷新重试",不得白屏。此风险接受,不做服务端方案。
 - 页面页脚显示"数据拉取于 ××"(读 localStorage);无记录时显示"浏览器缓存(未知拉取时间)"。由看页的人自行决定是否点刷新。
 - sql.js 的 `locateFile` 指向 `vendor/sqljs/`。
 
@@ -174,7 +179,7 @@ server {
 - SKILL.md 内容:
   1. 配置读取步骤(上节)与三变量含义;
   2. 定位:脚本在本 skill 目录 `bin/publish.sh`;发布目标 root 读 `STATIC_SITE_ROOT`;
-  3. 发布流程:**先写文件后注册**——`mkdir -p $STATIC_SITE_ROOT/<path>` + 写 `index.html`(附最小 HTML 模板:charset、viewport、`<title>`、基本排版)→ `register`;register 报冲突则换 path 重来;
+  3. 发布流程:**先写文件后注册**——`mkdir -p $STATIC_SITE_ROOT/<path>` + 写 `index.html`(附最小 HTML 模板:charset、viewport、`<title>`、基本排版)→ `register`;register 报冲突则**先删除刚写的目录**再换 path 重来(并发下同一 path 被别的 agent 抢注属预期情形);
   4. 更新/下线:改文件 → `update`(必刷新 updated_at,可同步改标题/项目名);下线 → `unregister` + 删除页面目录;
   5. 查询:`list --json`,发布前先查避免重复建设;
   6. URL 拼接:给用户的回复给 PUBLIC_URL 链接;agent 自抓用 AGENT_URL;
@@ -195,4 +200,4 @@ server {
 - sql.js 的具体版本与获取渠道(npm tarball 或 jsdelivr),以当时可得为准。
 - 首页视觉:简洁表格或卡片列表均可,不引前端框架;深浅色不做要求。
 - publish.py 内部结构与参数解析细节。
-- 测试方式:脚本层用 bash/python 直接断言(register 冲突、touch、list、slug 校验);HTTP 层起 nginx 后 curl 验证;首页渲染用 agent-browser 冒烟。
+- 测试方式:脚本层用 bash/python 直接断言(register 冲突、update、unregister、list、slug 校验);**并发测试必须做**(见数据模型一节);HTTP 层起 nginx 后 curl 验证;首页渲染用 agent-browser 冒烟。
