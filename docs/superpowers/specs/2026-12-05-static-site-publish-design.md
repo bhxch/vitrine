@@ -45,7 +45,7 @@
 | 注册表格式 | SQLite 文件 | JSON manifest | 多 agent 并发申请 path 需要事务与 UNIQUE 约束,JSON 无并发保护 |
 | 浏览器解析库 | sql.js(单 js + 单 wasm,vendor 入库) | 官方 @sqlite.org/sqlite-wasm | 后者需要 worker + COOP/COEP 响应头,单文件读取场景 sql.js 足够简单 |
 | 缓存策略 | HTTP 缓存 + 首页"刷新数据"按钮(人肉刷新) | fetch no-store 每次强拉 | 用户明确要求:允许浏览器缓存,普通刷新不重拉 db,由看页的人自行决定何时更新 |
-| 脚本归属 | 脚本住在 STATIC_SITE_ROOT 内 | skill 携带脚本副本 | 用户明确要求:文件一律发到 env 指定的 root,skill 目录只有说明与配置,避免两处漂移 |
+| 脚本归属 | 发布脚本随 skill 分发(skill 目录内带 bin/) | 脚本住在站点 root 内 | 产物(页面、db)一律发到 env 指定的 root,skill 目录放说明、配置与工具脚本;脚本与 SKILL.md 同源同仓库,不漂移 |
 | 页面存放 | `<path>/index.html` 目录式 | `<path>.html` 扁平文件 | URL 干净无 nginx rewrite;每页可自带 css/js/图片资源 |
 
 ## 总体架构
@@ -55,11 +55,17 @@
                       ├──> nginx :3001(纯静态)──> STATIC_SITE_ROOT/
 agent 本机 ──127.0.0.1┘                                ├── index.html        (首页,sql.js 解析 db)
                                                        ├── registry.db       (SQLite,也是静态资源)
-agent ──文件系统──> bin/publish.sh ──uv run python──> 直接读写 registry.db
                                                        ├── <path>/index.html (各发布页)
                                                        ├── vendor/sqljs/
-                                                       ├── bin/{publish.sh,publish.py}
                                                        └── deploy/nginx.conf 等
+
+skill 目录(工具,随 skill 分发):
+  ~/.claude/skills/static-site-publish/
+    ├── SKILL.md
+    ├── .env                  (使用者手填,含 STATIC_SITE_ROOT 与两个 URL)
+    └── bin/{publish.sh,publish.py}
+
+agent ──调用──> <skill目录>/bin/publish.sh ──uv run python──> 读写 $STATIC_SITE_ROOT/registry.db
 ```
 
 nginx 与 agent 操作同一个目录;HTTP 读的是磁盘上那份 db,脚本写完即对浏览器可见(受缓存策略影响,见下)。
@@ -67,22 +73,26 @@ nginx 与 agent 操作同一个目录;HTTP 读的是磁盘上那份 db,脚本写
 ## 目录结构(STATIC_SITE_ROOT = 本仓库检出目录)
 
 ```
-STATIC_SITE_ROOT/
+STATIC_SITE_ROOT/                 (= 本仓库检出目录,只放站点与产物)
 ├── index.html              # 首页
 ├── registry.db             # SQLite 注册表(静态资源)
 ├── vendor/sqljs/           # sql-wasm.js + sql-wasm.wasm(vendor,入库)
-├── bin/
-│   ├── publish.sh          # sh 薄壳:uv run python bin/publish.py "$@"
-│   └── publish.py          # 实现,纯标准库(sqlite3/argparse 等)
-├── pyproject.toml          # uv 项目定义,无第三方运行依赖
 ├── deploy/nginx.conf       # nginx 站点配置(含部署说明)
 ├── docs/
 │   ├── superpowers/specs/  # 本设计文档
-│   └── skills/static-site-publish/SKILL.md   # skill 源文件(安装=复制)
+│   └── skills/static-site-publish/   # skill 源(唯一事实源,安装=整目录复制)
 └── <path>/index.html       # agent 发布的页面(动态出现)
+
+skill 源(随本仓库版本化):
+docs/skills/static-site-publish/     →  安装后:~/.claude/skills/static-site-publish/
+├── SKILL.md                         →  SKILL.md
+├── bin/
+│   ├── publish.sh                   →  bin/publish.sh   # sh 薄壳:uv run python bin/publish.py "$@"
+│   └── publish.py                   →  bin/publish.py   # 实现,纯标准库(sqlite3/argparse 等)
+└── .env.example                     →  .env             # 使用者复制填写(源里 .env 不入库)
 ```
 
-git:`.env` 不入库(skill 目录的那份由使用者手填);`registry.db` 入库(它是站点数据的一部分,含首页展示所需全部内容;换机器 clone 即有完整目录)。
+git:skill 源里的 `.env` 不入库(提供 `.env.example`);`registry.db` 入库(它是站点数据的一部分,含首页展示所需全部内容;换机器 clone 即有完整目录)。
 
 ## 数据模型
 
@@ -103,24 +113,24 @@ CREATE TABLE IF NOT EXISTS pages (
 ## path 规则
 
 - 语法:`^[a-z0-9]+(-[a-z0-9]+)*$`,长度 1–80。无 `/`、`.`、大写、下划线——天然免疫路径穿越。
-- 保留字不可用(与站点自身文件冲突):`index`、`bin`、`vendor`、`deploy`、`docs`、`assets`。
+- 保留字不可用(与站点自身文件冲突):`index`、`vendor`、`deploy`、`docs`、`assets`。
 - 例子:`answer-about-agent`、`weekly-report-2026-w49`。
 
-## 脚本 bin/publish.sh + bin/publish.py
+## 脚本 skill 内 bin/publish.sh + bin/publish.py
 
-- `publish.sh` 是 sh 薄壳,内部 `uv run`(以自身所在目录为 project root)调起 `bin/publish.py`;不装任何第三方包。
-- 脚本**不读取** skill 的 .env、不依赖 STATIC_SITE_ROOT 环境变量:以自身位置定位仓库根与 registry.db(挪目录即走)。
+- `publish.sh` 是 sh 薄壳,内部 `uv run` 调起同目录 `bin/publish.py`;不装任何第三方包(纯标准库,无需 pyproject 依赖声明)。
+- **脚本以 `STATIC_SITE_ROOT` 定位站点**(shell env → 脚本同目录 `.env` → 均未设置则报错退出并提示配置方法)。脚本自动加载自身目录的 `.env`(KEY=VALUE 逐行解析,shell env 同名变量优先)。
 - 子命令:
 
 | 命令 | 行为 | 失败时 |
 |---|---|---|
-| `publish.sh init` | 幂等建库建表(CREATE TABLE IF NOT EXISTS);新机器部署用一次 | — |
+| `publish.sh init` | mkdir -p root 并幂等建库建表(CREATE TABLE IF NOT EXISTS);新机器部署用一次 | STATIC_SITE_ROOT 未配置 |
 | `publish.sh register <path> --title T --project P` | 校验 slug 与保留字 → `BEGIN IMMEDIATE` → SELECT 查重 → INSERT → COMMIT;自动填 created_at=updated_at | path 已存在:退出码非 0,输出冲突提示(换 path 重来);slug 非法:退出码非 0 并说明规则 |
 | `publish.sh touch <path>` | UPDATE updated_at=now | path 不存在:退出码非 0 |
 | `publish.sh list [--project P] [--json]` | 列出条目(默认人类可读表格,--json 给 agent) | — |
 
-- 若 shell env 中存在 `STATIC_SITE_PUBLIC_URL` / `STATIC_SITE_AGENT_URL`,register 成功后顺带打印拼好的两个完整 URL(纯提示,不作为依赖——URL 拼接的权威逻辑在 skill 文档里)。
-- 脚本对路径冲突、非法 slug、db 损坏等都要有清晰错误输出与明确退出码(agent 依据退出码决策)。
+- 若配置(同源解析出的 env)中存在 `STATIC_SITE_PUBLIC_URL` / `STATIC_SITE_AGENT_URL`,register 成功后顺带打印拼好的两个完整 URL(纯提示,不作为依赖——URL 拼接的权威逻辑在 skill 文档里)。
+- 脚本对路径冲突、非法 slug、root 未配置、db 损坏等都要有清晰错误输出与明确退出码(agent 依据退出码决策)。
 
 ## 缓存与首页行为
 
@@ -155,27 +165,28 @@ server {
 
 - 放置:skill 目录下 `.env`(`~/.claude/skills/static-site-publish/.env`),使用者手填;**shell env 优先于 .env**(agent 读取时先查 shell env)。
 - 读取顺序(SKILL.md 内写成固定步骤):`shell env` → `set -a; . <skill目录>/.env; set +a`。
-- 职责边界:配置只用于 agent **定位脚本与拼 URL**;脚本本身不依赖它(以 $0 自知根);nginx 不感知两个 URL 的区别——一个 server 监听 3001,127.0.0.1 直连与域名反代是同一入口。
+- 职责边界:`STATIC_SITE_ROOT` 供脚本定位站点目录(发布位置);两个 URL 供 agent 拼链接;nginx 不感知两个 URL 的区别——一个 server 监听 3001,127.0.0.1 直连与域名反代是同一入口。
 
 ## skill:static-site-publish
 
-- 源文件在仓库 `docs/skills/static-site-publish/SKILL.md`,安装方式 = 复制到 `~/.claude/skills/static-site-publish/SKILL.md`(设计上仓库是唯一事实源,避免 skill 目录出现第二份会漂移的代码)。
-- SKILL.md 内容(纯说明,无脚本):
+- skill 包(SKILL.md + bin/ 两个脚本 + .env.example)以仓库 `docs/skills/static-site-publish/` 为唯一事实源,安装方式 = **整目录复制**到 `~/.claude/skills/static-site-publish/`;使用者把 `.env.example` 填成 `.env`。
+- SKILL.md 内容:
   1. 配置读取步骤(上节)与三变量含义;
-  2. 定位:`$STATIC_SITE_ROOT/bin/publish.sh`;
+  2. 定位:脚本在本 skill 目录 `bin/publish.sh`;发布目标 root 读 `STATIC_SITE_ROOT`;
   3. 发布流程:**先写文件后注册**——`mkdir -p $STATIC_SITE_ROOT/<path>` + 写 `index.html`(附最小 HTML 模板:charset、viewport、`<title>`、基本排版)→ `register`;register 报冲突则换 path 重来;
-  4. 更新流程:改文件 → `touch <path>`;
+  4. 更新流程:改文件 → `touch`/`update`;
   5. 查询:`list --json`,发布前先查避免重复建设;
   6. URL 拼接:给用户的回复给 PUBLIC_URL 链接;agent 自抓用 AGENT_URL;
-  7. 红线:不得直接 sqlite3 操作 db;任何文件不得写入 skill 目录。
+  7. 红线:不得直接 sqlite3 操作 db;**产物文件(页面、db)一律写 root,不得写入 skill 目录**。
 
 ## 发布/部署步骤(builder 实现)
 
-1. 仓库内完成站点文件、脚本、skill 源文件;`bin/publish.sh init` 生成 registry.db 并入库。
+1. 仓库内完成站点文件与 skill 源文件;安装 skill 后 `publish.sh init` 生成 root 的 registry.db 并入库。
 2. 获取 sql.js dist(一次性的外部下载,如 npm registry / jsdelivr),`sql-wasm.js` + `sql-wasm.wasm` 放 `vendor/sqljs/` 并 commit。
-3. nginx 部署:`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(root 路径替换为本目录)→ `nginx -t` → reload。写 /etc 若受权限限制,给出命令请用户执行。
-4. skill 安装:创建 `~/.claude/skills/static-site-publish/`,复制 SKILL.md;使用者自填 `.env`(SKILL.md 内含格式说明)。
-5. 验证:`register` 一个测试页 → `curl http://127.0.0.1:3001/<path>/` 200 → 首页能列出它(agent-browser 截图确认渲染与刷新按钮)。
+3. 权限:webroot 权限为 `iflow:nobody` 且 other 无任何权限,nginx worker 读不了——需要 `setfacl -Rm u:nginx:rX <root>` 加 **default ACL**(`setfacl -dM u:nginx:rX <root>`)让之后每个新发布的页面自动继承,否则后续发布逐页 403;命令写入部署说明。
+4. nginx 部署(需 root,`deploy/` 内给出现成命令序列交使用者执行):`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(root 路径替换)→ `nginx -t` → `systemctl enable --now nginx` / reload。本机 nginx 已装未运行。
+5. skill 安装:复制整目录到 `~/.claude/skills/static-site-publish/`;使用者自填 `.env`(由 `.env.example`)。
+6. 验证:`register` 一个测试页 → `curl http://127.0.0.1:3001/<path>/` 200 → 首页能列出它(agent-browser 截图确认渲染与刷新按钮)。3001 当前空闲;域名反代按本机动态反代机制(`https://<端口>.gohome.bhxch.moe`)自动覆盖,部署时实测确认。
 
 ## 留给 builder 决定
 
