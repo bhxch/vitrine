@@ -307,11 +307,20 @@ try {
       return va < vb ? -dir : va > vb ? dir : 0;
     });
     updateSortIndicators();
-    if (!rows.length) {
-      showMessage(allRows.length ? '无匹配条目' : '暂无托管页面');
+    if (rows.length) {
+      renderRows(rows);
       return;
     }
-    renderRows(rows);
+    if (!allRows.length) {
+      showMessage('暂无托管页面');
+      return;
+    }
+    // 筛选/搜索把结果清空:保留表头(Excel 行为,否则没法再调筛选),
+    // 表体留空,状态区给提示
+    $rows.textContent = '';
+    $table.hidden = false;
+    $status.hidden = false;
+    $status.textContent = '无匹配条目';
   }
 
   function closePanel() {
