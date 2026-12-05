@@ -122,7 +122,7 @@
     renderFooter();
   }
 
-  function readRows(bytes) {
+  function readRows(bytes, SQL) {
     const db = new SQL.Database(bytes);
     try {
       const res = db.exec(
@@ -151,7 +151,8 @@
         showMessage('暂无托管页面');
         return;
       }
-      const rows = readRows(new Uint8Array(await res.arrayBuffer()));
+      const SQL = await getSQL();  // wasm 加载失败由此抛错,落入下方 catch
+      const rows = readRows(new Uint8Array(await res.arrayBuffer()), SQL);
       renderRows(rows);
       if (force) {
         localStorage.setItem('registryFetchedAt', new Date().toISOString());
