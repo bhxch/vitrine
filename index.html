@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>静态站点目录</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto,
+      "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f6f7f9;
+    color: #1c1e21;
+  }
+  header {
+    max-width: 60rem; margin: 0 auto;
+    padding: 1.25rem 1.5rem;
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  }
+  h1 { font-size: 1.4rem; margin: 0; }
+  button {
+    padding: .4rem .9rem; font-size: .9rem; cursor: pointer;
+    border: 1px solid #9aa0a6; border-radius: 6px;
+    background: #fff; color: inherit;
+  }
+  button:hover { background: #eceef1; }
+  main { max-width: 60rem; margin: 0 auto; padding: 0 1.5rem 2rem; }
+  table {
+    width: 100%; border-collapse: collapse;
+    background: #fff; border: 1px solid #d9dde3; border-radius: 8px;
+  }
+  th, td {
+    text-align: left; padding: .55rem .75rem;
+    border-bottom: 1px solid #e5e8ec; font-size: .92rem;
+  }
+  th { background: #eef0f3; font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  td a { color: #0b57d0; }
+  #status { padding: 1rem; text-align: center; color: #666; }
+  footer {
+    max-width: 60rem; margin: 0 auto; padding: 1rem 1.5rem;
+    color: #80868b; font-size: .85rem;
+  }
+  noscript p { color: #b3261e; padding: 1rem; text-align: center; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1b1b1f; color: #e3e3e6; }
+    table { background: #232327; border-color: #3c4043; }
+    th { background: #2b2b30; }
+    th, td { border-color: #33353a; }
+    button { background: #2b2b30; border-color: #5f6368; }
+    button:hover { background: #3c4043; }
+    td a { color: #8ab4f8; }
+  }
+</style>
+</head>
+<body>
+<noscript><p>本站点需要启用 JavaScript 才能读取 registry.db 并渲染页面列表。</p></noscript>
+<header>
+  <h1>静态站点目录</h1>
+  <button id="refresh" type="button">刷新数据</button>
+</header>
+<main>
+  <table id="pages" hidden>
+    <thead>
+      <tr><th>标题</th><th>路径</th><th>项目</th><th>创建</th><th>修改</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p id="status">加载中…</p>
+</main>
+<footer id="fetched-at"></footer>
+<script src="vendor/sqljs/sql-wasm.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $status = document.getElementById('status');
+  const $table = document.getElementById('pages');
+  const $rows = document.getElementById('rows');
+  const $footer = document.getElementById('fetched-at');
+
+  // sql.js 只初始化一次(wasm 由浏览器按 immutable 缓存),失败走解析异常分支
+  let sqlPromise = null;
+  function getSQL() {
+    if (!sqlPromise) {
+      sqlPromise = initSqlJs({ locateFile: f => 'vendor/sqljs/' + f });
+    }
+    return sqlPromise;
+  }
+
+  function renderFooter() {
+    const at = localStorage.getItem('registryFetchedAt');
+    $footer.textContent = at ? '数据拉取于 ' + at : '浏览器缓存(未知拉取时间)';
+  }
+
+  function showMessage(msg) {
+    $table.hidden = true;
+    $status.textContent = msg;
+    $status.hidden = false;
+  }
+
+  function renderRows(rows) {
+    $status.hidden = true;
+    $rows.textContent = '';
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      const tdTitle = document.createElement('td');
+      const a = document.createElement('a');
+      a.href = '/' + r.path + '/';
+      a.textContent = r.title;
+      tdTitle.appendChild(a);
+      tr.appendChild(tdTitle);
+      for (const key of ['path', 'project', 'created_at', 'updated_at']) {
+        const td = document.createElement('td');
+        td.textContent = r[key];
+        tr.appendChild(td);
+      }
+      $rows.appendChild(tr);
+    }
+    $table.hidden = false;
+    renderFooter();
+  }
+
+  function readRows(bytes) {
+    const db = new SQL.Database(bytes);
+    try {
+      const res = db.exec(
+        'SELECT path, title, project, created_at, updated_at' +
+        ' FROM pages ORDER BY updated_at DESC'
+      );
+      if (!res.length) return [];
+      const cols = res[0].columns;
+      return res[0].values.map(vals => {
+        const row = {};
+        cols.forEach((c, i) => { row[c] = String(vals[i] == null ? '' : vals[i]); });
+        return row;
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function loadRegistry(force) {
+    // 默认缓存模式:首载与点刷新都走浏览器 HTTP 缓存语义;
+    // 强拉仅在刷新按钮:URL 加时间戳绕过缓存
+    const url = force ? 'registry.db?t=' + Date.now() : 'registry.db';
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        showMessage('暂无托管页面');
+        return;
+      }
+      const rows = readRows(new Uint8Array(await res.arrayBuffer()));
+      renderRows(rows);
+      if (force) {
+        localStorage.setItem('registryFetchedAt', new Date().toISOString());
+        renderFooter();
+      }
+    } catch (err) {
+      showMessage('数据解析失败,请点刷新重试');
+    }
+  }
+
+  document.getElementById('refresh').addEventListener('click', () => {
+    loadRegistry(true);
+  });
+
+  renderFooter();
+  loadRegistry(false);
+})();
+</script>
+</body>
+</html>
