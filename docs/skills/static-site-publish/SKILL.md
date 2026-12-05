@@ -48,6 +48,7 @@ mkdir -p "$STATIC_SITE_ROOT/<path>"    # <path> 为符合上述规则的新 slug
 ```
 
 - `--title`、`--project` 均必填;配置了两个 URL 时 register 成功会顺带打印拼好的完整链接。
+- **`--project` 一般取 agent 当前工作的项目/工作区名**(如 git 仓库名、工作目录名),首页按项目筛选时自然归类;确无明确归属再用 `demo` 等通用名。
 - register 报「path 已存在」冲突:**先删除刚写的目录**(`rm -rf "$STATIC_SITE_ROOT/<path>"`)再换一个 path 从 ② 重来。并发下同一 path 被其他 agent 抢注属预期情形。
 
 ## 4. 更新 / 下线
