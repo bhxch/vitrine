@@ -86,11 +86,16 @@ try {
   #controls input { flex: 1 1 12rem; }
   #controls input:hover { background: var(--input-hover); }
   .table-wrap {
-    overflow-x: auto; -webkit-overflow-scrolling: touch;
+    overflow: auto; -webkit-overflow-scrolling: touch;
+    max-height: 70vh;
+    overflow-anchor: none;  /* 虚拟滚动重建行时禁用浏览器滚动锚定,防止滚动位置被弹回 */
     border: 1px solid var(--table-border); border-radius: 8px;
   }
+  #pages thead th { position: sticky; top: 0; z-index: 5; }
+  #pages tr.spacer td { padding: 0; border-bottom: none; line-height: 0; }
   table {
-    width: 100%; min-width: 42rem; border-collapse: collapse;
+    width: 100%; min-width: 42rem;
+    border-collapse: separate; border-spacing: 0;  /* collapse 下 sticky 表头不生效 */
     background: var(--table-bg);
   }
   th, td {
@@ -217,31 +222,60 @@ try {
       ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
-  function renderRows(rows) {
-    $status.hidden = true;
-    $rows.textContent = '';
-    for (const r of rows) {
-      const tr = document.createElement('tr');
-      const tdTitle = document.createElement('td');
-      const a = document.createElement('a');
-      a.href = '/' + r.path + '/';
-      a.textContent = r.title;
-      tdTitle.appendChild(a);
-      tr.appendChild(tdTitle);
-      for (const key of ['path', 'project', 'created_at', 'updated_at']) {
-        const td = document.createElement('td');
-        if (key === 'created_at' || key === 'updated_at') {
-          td.textContent = fmtTime(r[key]);
-          td.title = 'UTC: ' + r[key];
-        } else {
-          td.textContent = r[key];
-        }
-        tr.appendChild(td);
+  function buildRow(r) {
+    const tr = document.createElement('tr');
+    const tdTitle = document.createElement('td');
+    const a = document.createElement('a');
+    a.href = '/' + r.path + '/';
+    a.textContent = r.title;
+    tdTitle.appendChild(a);
+    tr.appendChild(tdTitle);
+    for (const key of ['path', 'project', 'created_at', 'updated_at']) {
+      const td = document.createElement('td');
+      if (key === 'created_at' || key === 'updated_at') {
+        td.textContent = fmtTime(r[key]);
+        td.title = 'UTC: ' + r[key];
+      } else {
+        td.textContent = r[key];
       }
-      $rows.appendChild(tr);
+      tr.appendChild(td);
     }
-    $table.hidden = false;
-    renderFooter();
+    return tr;
+  }
+
+  // ---- 虚拟滚动:只渲染可视行 ± 缓冲区,上下用占位行撑出总高 ----
+  let viewRows = [];      // 排序+筛选后的完整行集
+  let rowH = 36;          // 行高(首次渲染后按实测校正)
+  const BUFFER = 6;
+
+  function renderWindow() {
+    const total = viewRows.length;
+    if (!total) { $rows.replaceChildren(); return; }
+    const wrap = document.querySelector('.table-wrap');
+    const theadH = document.querySelector('#pages thead').getBoundingClientRect().height;
+    const start = Math.max(0, Math.floor((wrap.scrollTop - theadH) / rowH) - BUFFER);
+    const end = Math.min(total, Math.ceil((wrap.scrollTop - theadH + wrap.clientHeight) / rowH) + BUFFER);
+    // 关键:先在 fragment 里建好再原子替换。若先清空 tbody,表高会瞬间
+    // 塌缩到只剩表头,浏览器把 scrollTop 钳回 0,滚动位置永远弹回顶部
+    const frag = document.createDocumentFragment();
+    const spacer = h => {
+      const tr = document.createElement('tr');
+      tr.className = 'spacer';
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.style.height = h + 'px';
+      tr.appendChild(td);
+      return tr;
+    };
+    if (start > 0) frag.appendChild(spacer(start * rowH));
+    for (let i = start; i < end; i++) frag.appendChild(buildRow(viewRows[i]));
+    if (end < total) frag.appendChild(spacer((total - end) * rowH));
+    $rows.replaceChildren(frag);
+    const first = $rows.querySelector('tr:not(.spacer)');
+    if (first) {
+      const h = Math.round(first.getBoundingClientRect().height);
+      if (h > 0 && Math.abs(h - rowH) > 0.5) { rowH = h; renderWindow(); }
+    }
   }
 
   // ---- 排序与筛选(纯前端,数据已在内存) ----
@@ -308,19 +342,23 @@ try {
     });
     updateSortIndicators();
     if (rows.length) {
-      renderRows(rows);
+      viewRows = rows;
+      $table.hidden = false;
+      $status.hidden = true;
+      renderFooter();
+      document.querySelector('.table-wrap').scrollTop = 0;  // 视图变化回到顶部
+      renderWindow();
       return;
     }
-    if (!allRows.length) {
-      showMessage('暂无托管页面');
-      return;
-    }
-    // 筛选/搜索把结果清空:保留表头(Excel 行为,否则没法再调筛选),
-    // 表体留空,状态区给提示
+    viewRows = [];
     $rows.textContent = '';
     $table.hidden = false;
-    $status.hidden = false;
-    $status.textContent = '无匹配条目';
+    if (allRows.length) {
+      $status.hidden = false;
+      $status.textContent = '无匹配条目';
+    } else {
+      showMessage('暂无托管页面');
+    }
   }
 
   function closePanel() {
@@ -423,6 +461,13 @@ try {
     searchText = e.target.value.trim();
     applyView();
   });
+  document.querySelector('.table-wrap').addEventListener('scroll', () => renderWindow(), { passive: true });
+  if (typeof ResizeObserver !== 'undefined') {
+    // 容器尺寸变化(含首帧布局稳定)自动重算可视窗口,避免初始窗口偏小缺行
+    new ResizeObserver(() => renderWindow()).observe(document.querySelector('.table-wrap'));
+  } else {
+    window.addEventListener('resize', () => renderWindow());
+  }
 
   function readRows(bytes, SQL) {
     const db = new SQL.Database(bytes);
