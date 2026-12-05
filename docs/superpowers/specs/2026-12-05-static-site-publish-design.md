@@ -125,8 +125,7 @@ CREATE TABLE IF NOT EXISTS pages (
 
 | 命令 | 行为 | 失败时 |
 |---|---|---|
-| `publish.sh init` | mkdir -p root 并幂等建库建表(CREATE TABLE IF NOT EXISTS);新机器部署用一次 | STATIC_SITE_ROOT 未配置 |
-| `publish.sh register <path> --title T --project P` | 校验 slug 与保留字 → `BEGIN IMMEDIATE` → SELECT 查重 → INSERT → COMMIT;自动填 created_at=updated_at | path 已存在:退出码非 0,输出冲突提示(换 path 重来);slug 非法:退出码非 0 并说明规则 |
+| `publish.sh register <path> --title T --project P` | 自动补齐前置条件(STATIC_SITE_ROOT 缺失则报错;root 目录不存在则 mkdir -p;db 不存在则幂等建库建表)→ 校验 slug 与保留字 → `BEGIN IMMEDIATE` → SELECT 查重 → INSERT → COMMIT;自动填 created_at=updated_at。无需独立 init,新机器首次 register 即可用 | STATIC_SITE_ROOT 未配置;path 已存在:退出码非 0,输出冲突提示(换 path 重来);slug 非法:退出码非 0 并说明规则 |
 | `publish.sh update <path> [--title T] [--project P]` | 更新元数据(至少给一项),必刷新 updated_at=now | path 不存在:退出码非 0;两项均未给:退出码非 0 并提示 |
 | `publish.sh unregister <path>` | 删除 db 行(下线);页面目录由 agent 按 skill 指引自行删除 | path 不存在:退出码非 0 |
 | `publish.sh list [--project P] [--json]` | 列出条目(默认人类可读表格,--json 给 agent) | — |
@@ -183,7 +182,7 @@ server {
 
 ## 发布/部署步骤(builder 实现)
 
-1. 仓库内完成站点文件与 skill 源文件;安装 skill 后 `publish.sh init` 生成 root 的 registry.db(提交由使用者管理)。
+1. 仓库内完成站点文件与 skill 源文件;registry.db 无需预置,首次 `register` 自动建库(提交由使用者管理)。
 2. 获取 sql.js dist(一次性的外部下载,如 npm registry / jsdelivr),`sql-wasm.js` + `sql-wasm.wasm` 放 `vendor/sqljs/` 并 commit。
 3. `deploy/` 内提供**面向有 root 权限 agent 的分步部署说明**(可逐条照抄执行),覆盖:
    - 权限:webroot 现为 `iflow:nobody` 且 other 无任何权限,nginx worker 读不了——`setfacl -Rm u:nginx:rX <root>` 加 **default ACL**(`setfacl -dM u:nginx:rX <root>`)让之后每个新发布的页面自动继承,否则后续发布逐页 403;
