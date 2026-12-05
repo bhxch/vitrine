@@ -144,7 +144,7 @@ nginx(`deploy/nginx.conf`):
 ```nginx
 server {
     listen 3001;
-    root /ABS/PATH/TO/STATIC_SITE_ROOT;   # 部署时替换
+    root __WEBROOT__;                     # 占位符:部署说明与容器测试均用替换后的副本,原文件不含机器特定路径
     index index.html;
     location = /registry.db { add_header Cache-Control "public, max-age=86400"; }
     location ~* \.wasm$     { add_header Cache-Control "public, max-age=604800, immutable"; }
@@ -191,13 +191,14 @@ server {
 2. 获取 sql.js dist(一次性的外部下载,如 npm registry / jsdelivr),`sql-wasm.js` + `sql-wasm.wasm` 放 `vendor/sqljs/` 并 commit。
 3. `deploy/` 内提供**面向有 root 权限 agent 的分步部署说明**(可逐条照抄执行),覆盖:
    - 权限:webroot 现为 `iflow:nobody` 且 other 无任何权限,nginx worker 读不了——`setfacl -Rm u:nginx:rX <root>` 加 **default ACL**(`setfacl -dM u:nginx:rX <root>`)让之后每个新发布的页面自动继承,否则后续发布逐页 403;
-   - nginx:本机已装(1.30.6)未运行,`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(root 路径替换)→ `nginx -t` → `systemctl enable --now nginx`。
+   - nginx:本机已装(1.30.6)未运行,`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(将 `__WEBROOT__` 替换为实际路径)→ `nginx -t` → `systemctl enable --now nginx`;说明末尾附对真实 3001 的验证步骤(curl + 首页检查)。
+   - **开发与测试不依赖系统 nginx**:HTTP 层测试一律用 podman 起一次性 nginx 容器(挂载 webroot 与替换占位符后的 conf,映射到测试端口),用完即弃;系统 nginx 的部署/启动只属于上面的 root 部署环节。
 4. skill 安装:复制整目录到 `~/.claude/skills/static-site-publish/`;使用者自填 `.env`(由 `.env.example`)。
-5. 验证:`register` 一个测试页 → `curl http://127.0.0.1:3001/<path>/` 200 → 首页能列出它(agent-browser 截图确认渲染与刷新按钮)。3001 当前空闲;域名反代按本机动态反代机制(`https://<端口>.gohome.bhxch.moe`)自动覆盖,部署时实测确认。
+5. 验证(开发期,容器内):podman 起 nginx 容器 → `register` 一个测试页 → `curl http://127.0.0.1:<测试端口>/<path>/` 200 → agent-browser 截图确认首页渲染与刷新按钮。对真实 3001 的同款验证写在 deploy 说明末尾,由有 root 权限的 agent 部署后执行;3001 当前空闲,域名反代按本机动态反代机制(`https://<端口>.gohome.bhxch.moe`)自动覆盖,部署时实测确认。
 
 ## 留给 builder 决定
 
 - sql.js 的具体版本与获取渠道(npm tarball 或 jsdelivr),以当时可得为准。
 - 首页视觉:简洁表格或卡片列表均可,不引前端框架;深浅色不做要求。
 - publish.py 内部结构与参数解析细节。
-- 测试方式:脚本层用 bash/python 直接断言(register 冲突、update、unregister、list、slug 校验);**并发测试必须做**(见数据模型一节);HTTP 层起 nginx 后 curl 验证;首页渲染用 agent-browser 冒烟。
+- 测试方式:脚本层用 bash/python 直接断言(register 冲突、update、unregister、list、slug 校验);**并发测试必须做**(见数据模型一节);HTTP 层用 **podman 一次性 nginx 容器**(不用系统 nginx,见部署步骤第 3 条);首页渲染用 agent-browser 冒烟(打容器端口)。
