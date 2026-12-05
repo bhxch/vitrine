@@ -25,6 +25,7 @@
 - 不做服务端搜索/过滤(首页最多前端简单过滤)。
 - 不做 CI、构建流水线;页面就是 agent 手写的成品 HTML。
 - 不支持一台机器多套站点实例(单 root)。
+- 不做自动 git 提交:脚本与 skill 均不执行任何 git 操作,提交由使用者自行管理。
 
 ## 反目标(出现即失败)
 
@@ -92,7 +93,7 @@ docs/skills/static-site-publish/     →  安装后:~/.claude/skills/static-site
 └── .env.example                     →  .env             # 使用者复制填写(源里 .env 不入库)
 ```
 
-git:skill 源里的 `.env` 不入库(提供 `.env.example`);`registry.db` 入库(它是站点数据的一部分,含首页展示所需全部内容;换机器 clone 即有完整目录)。
+git:skill 源里的 `.env` 不入库(提供 `.env.example`);`registry.db` 入库(它是站点数据的一部分,首页展示所需全部内容都在其中;由使用者随仓库提交,发布流程不做 git 操作)。
 
 ## 数据模型
 
@@ -126,7 +127,8 @@ CREATE TABLE IF NOT EXISTS pages (
 |---|---|---|
 | `publish.sh init` | mkdir -p root 并幂等建库建表(CREATE TABLE IF NOT EXISTS);新机器部署用一次 | STATIC_SITE_ROOT 未配置 |
 | `publish.sh register <path> --title T --project P` | 校验 slug 与保留字 → `BEGIN IMMEDIATE` → SELECT 查重 → INSERT → COMMIT;自动填 created_at=updated_at | path 已存在:退出码非 0,输出冲突提示(换 path 重来);slug 非法:退出码非 0 并说明规则 |
-| `publish.sh touch <path>` | UPDATE updated_at=now | path 不存在:退出码非 0 |
+| `publish.sh update <path> [--title T] [--project P]` | 更新元数据(至少给一项),必刷新 updated_at=now | path 不存在:退出码非 0;两项均未给:退出码非 0 并提示 |
+| `publish.sh unregister <path>` | 删除 db 行(下线);页面目录由 agent 按 skill 指引自行删除 | path 不存在:退出码非 0 |
 | `publish.sh list [--project P] [--json]` | 列出条目(默认人类可读表格,--json 给 agent) | — |
 
 - 若配置(同源解析出的 env)中存在 `STATIC_SITE_PUBLIC_URL` / `STATIC_SITE_AGENT_URL`,register 成功后顺带打印拼好的两个完整 URL(纯提示,不作为依赖——URL 拼接的权威逻辑在 skill 文档里)。
@@ -174,19 +176,20 @@ server {
   1. 配置读取步骤(上节)与三变量含义;
   2. 定位:脚本在本 skill 目录 `bin/publish.sh`;发布目标 root 读 `STATIC_SITE_ROOT`;
   3. 发布流程:**先写文件后注册**——`mkdir -p $STATIC_SITE_ROOT/<path>` + 写 `index.html`(附最小 HTML 模板:charset、viewport、`<title>`、基本排版)→ `register`;register 报冲突则换 path 重来;
-  4. 更新流程:改文件 → `touch`/`update`;
+  4. 更新/下线:改文件 → `update`(必刷新 updated_at,可同步改标题/项目名);下线 → `unregister` + 删除页面目录;
   5. 查询:`list --json`,发布前先查避免重复建设;
   6. URL 拼接:给用户的回复给 PUBLIC_URL 链接;agent 自抓用 AGENT_URL;
   7. 红线:不得直接 sqlite3 操作 db;**产物文件(页面、db)一律写 root,不得写入 skill 目录**。
 
 ## 发布/部署步骤(builder 实现)
 
-1. 仓库内完成站点文件与 skill 源文件;安装 skill 后 `publish.sh init` 生成 root 的 registry.db 并入库。
+1. 仓库内完成站点文件与 skill 源文件;安装 skill 后 `publish.sh init` 生成 root 的 registry.db(提交由使用者管理)。
 2. 获取 sql.js dist(一次性的外部下载,如 npm registry / jsdelivr),`sql-wasm.js` + `sql-wasm.wasm` 放 `vendor/sqljs/` 并 commit。
-3. 权限:webroot 权限为 `iflow:nobody` 且 other 无任何权限,nginx worker 读不了——需要 `setfacl -Rm u:nginx:rX <root>` 加 **default ACL**(`setfacl -dM u:nginx:rX <root>`)让之后每个新发布的页面自动继承,否则后续发布逐页 403;命令写入部署说明。
-4. nginx 部署(需 root,`deploy/` 内给出现成命令序列交使用者执行):`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(root 路径替换)→ `nginx -t` → `systemctl enable --now nginx` / reload。本机 nginx 已装未运行。
-5. skill 安装:复制整目录到 `~/.claude/skills/static-site-publish/`;使用者自填 `.env`(由 `.env.example`)。
-6. 验证:`register` 一个测试页 → `curl http://127.0.0.1:3001/<path>/` 200 → 首页能列出它(agent-browser 截图确认渲染与刷新按钮)。3001 当前空闲;域名反代按本机动态反代机制(`https://<端口>.gohome.bhxch.moe`)自动覆盖,部署时实测确认。
+3. `deploy/` 内提供**面向有 root 权限 agent 的分步部署说明**(可逐条照抄执行),覆盖:
+   - 权限:webroot 现为 `iflow:nobody` 且 other 无任何权限,nginx worker 读不了——`setfacl -Rm u:nginx:rX <root>` 加 **default ACL**(`setfacl -dM u:nginx:rX <root>`)让之后每个新发布的页面自动继承,否则后续发布逐页 403;
+   - nginx:本机已装(1.30.6)未运行,`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(root 路径替换)→ `nginx -t` → `systemctl enable --now nginx`。
+4. skill 安装:复制整目录到 `~/.claude/skills/static-site-publish/`;使用者自填 `.env`(由 `.env.example`)。
+5. 验证:`register` 一个测试页 → `curl http://127.0.0.1:3001/<path>/` 200 → 首页能列出它(agent-browser 截图确认渲染与刷新按钮)。3001 当前空闲;域名反代按本机动态反代机制(`https://<端口>.gohome.bhxch.moe`)自动覆盖,部署时实测确认。
 
 ## 留给 builder 决定
 
