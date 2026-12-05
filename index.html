@@ -163,13 +163,20 @@
       }
       const SQL = await getSQL();  // wasm 加载失败由此抛错,落入下方 catch
       const rows = readRows(new Uint8Array(await res.arrayBuffer()), SQL);
+      if (!rows.length) {
+        showMessage('暂无托管页面');  // 库存在但为空:与 404 同文案
+        return;
+      }
       renderRows(rows);
       if (force) {
         localStorage.setItem('registryFetchedAt', new Date().toISOString());
         renderFooter();
       }
     } catch (err) {
-      showMessage('数据解析失败,请点刷新重试');
+      // fetch 网络错误是 TypeError;其余(wasm 加载、解析)按解析失败处理
+      showMessage(err instanceof TypeError
+        ? '数据拉取失败,请点刷新重试'
+        : '数据解析失败,请点刷新重试');
     }
   }
 
