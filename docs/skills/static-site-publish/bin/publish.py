@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """静态目录站点发布脚本。纯标准库;由同目录 publish.sh 经 uv run 调起。
 
-配置读取顺序:shell env 优先,脚本同目录 .env 兜底(不覆盖已存在的 shell env)。
+配置读取顺序:shell env 优先,skill 根目录(bin 的上级).env 兜底(不覆盖已存在的 shell env)。
 退出码:0 成功;1 业务失败(冲突 / path 不存在 / 缺字段);2 配置错误(STATIC_SITE_ROOT 未配置)。
 """
 
@@ -41,11 +41,11 @@ def script_dir() -> Path:
 
 
 def load_env() -> None:
-    """解析脚本同目录 .env 写入 os.environ;不覆盖已存在的 shell env。
+    """解析 skill 根目录(bin 的上级)的 .env 写入 os.environ;不覆盖已存在的 shell env。
 
     容忍:空行、# 注释、可选 export 前缀、值两侧成对引号(剥离)。
     """
-    env_file = script_dir() / ".env"
+    env_file = script_dir().parent / ".env"
     if not env_file.is_file():
         return
     for raw in env_file.read_text(encoding="utf-8").splitlines():
@@ -69,7 +69,7 @@ def resolve_root() -> Path:
     root = os.environ.get("STATIC_SITE_ROOT")
     if not root:
         print(
-            "错误:STATIC_SITE_ROOT 未配置(shell env 或脚本同目录 .env 均未设置)",
+            "错误:STATIC_SITE_ROOT 未配置(shell env 或 skill 根目录 .env 均未设置)",
             file=sys.stderr,
         )
         sys.exit(2)

@@ -22,9 +22,10 @@ TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
 def fresh_bin(tmp: Path) -> Path:
-    """把 docs/skills/static-site-publish/bin 拷到 tmp/bin,返回 tmp/bin/publish.sh。
-    所有配置相关测试都用副本,避免读到源仓库的同目录 .env。"""
-    dst = tmp / "bin"
+    """把 docs/skills/static-site-publish/bin 拷到 tmp/skill/bin,返回 tmp/skill/bin/publish.sh。
+    布局与安装形态一致:bin 的上级 = skill 根,.env 兜底就在那里(publish.py load_env 找
+    script_dir().parent/.env)。所有配置相关测试都用副本,避免读到源仓库的 .env。"""
+    dst = tmp / "skill" / "bin"
     shutil.copytree(SRC_BIN, dst)
     publish = dst / "publish.sh"
     publish.chmod(0o755)
@@ -127,7 +128,7 @@ def test_register_invalid_slug():
 def test_register_missing_root():
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        publish = fresh_bin(tmp)  # 副本 bin 目录无 .env
+        publish = fresh_bin(tmp)  # 副本 skill 根(tmp/skill/)无 .env
         r = run(publish, register_args("some-page"))  # env 亦无任何 STATIC_SITE_*
         assert r.returncode == 2, f"rc={r.returncode} stderr={r.stderr}"
         assert "STATIC_SITE_ROOT 未配置" in r.stderr, f"stderr={r.stderr!r}"
@@ -139,7 +140,7 @@ def test_config_precedence():
         publish = fresh_bin(tmp)
         tmp_a = tmp / "from-env-file"
         tmp_b = tmp / "from-shell"
-        env_file = publish.parent / ".env"
+        env_file = publish.parent.parent / ".env"  # skill 根 = bin 的上级
         env_file.write_text(
             "# 注释行\n"
             f"STATIC_SITE_ROOT={tmp_a}\n"

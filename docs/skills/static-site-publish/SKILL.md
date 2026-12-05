@@ -25,7 +25,7 @@ set -a; . ~/.claude/skills/static-site-publish/.env; set +a
 
 ## 2. 定位
 
-- 脚本:本 skill 目录的 `bin/publish.sh`,子命令 `register` / `update` / `unregister` / `list`。退出码:0 成功;1 业务失败(path 冲突、path 不存在、缺参数、slug 非法);2 配置错误(`STATIC_SITE_ROOT` 未配置)。脚本自动建 root 目录、幂等建库建表,无需 init。
+- 脚本:本 skill 目录的 `bin/publish.sh`,子命令 `register` / `update` / `unregister` / `list`。退出码:0 成功;1 业务失败(path 已存在、path 不存在、slug 非法、update 未给 --title/--project);2 配置错误(STATIC_SITE_ROOT 未配置)与命令行用法错误(argparse)。脚本自动建 root 目录、幂等建库建表,无需 init。
 - 发布目标:`$STATIC_SITE_ROOT`。
 - path 规则:`^[a-z0-9]+(-[a-z0-9]+)*$`,1–80 字符(小写字母、数字、中连字符,不以连字符开头或结尾);保留字不可用:`index`、`vendor`、`deploy`、`docs`、`assets`。
 
