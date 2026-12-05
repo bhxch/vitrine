@@ -413,7 +413,7 @@ try {
             colFilters[key] = new Set(values.map(e => e[0]));
           }
           colFilters[key].delete(v);
-          if (!colFilters[key].size) colFilters[key] = null;
+          // 全不选 = 空集 = 显示零行(Excel 语义),不得回退为"不过滤"
         }
         updateFilterIndicators();
         applyView();
