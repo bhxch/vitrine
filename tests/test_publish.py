@@ -193,6 +193,39 @@ def test_register_url_hint():
         assert "http://127.0.0.1:3001/hinted-page/" in r.stdout, f"stdout={r.stdout!r}"
 
 
+def test_register_option_first_order():
+    """选项前置的正常调用序:--title/--project 可出现在 path 之前,不受 path 摘取影响。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        r = run(
+            publish,
+            ["register", "--title", "测试标题", "answer", "--project", "demo"],
+            root=root,
+        )
+        assert r.returncode == 0, f"rc={r.returncode} stderr={r.stderr}"
+        assert db_paths(root / "registry.db") == ["answer"], f"注册行错误: stdout={r.stdout!r}"
+
+
+def test_register_dash_path_conflict_rejected():
+    """摘出的 path 与 argparse 已解析的位置参数撞车必须报错拒绝,不得静默改写。"""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        publish = fresh_bin(tmp)
+        root = tmp / "site"
+        r = run(
+            publish,
+            ["register", "-a", "extra", "--title", "t", "--project", "p"],
+            root=root,
+        )
+        assert r.returncode != 0, f"撞车未拒绝: rc=0 stdout={r.stdout!r}"
+        assert (
+            not (root / "registry.db").is_file()
+            or db_paths(root / "registry.db") == []
+        ), "撞车时不得注册任何行"
+
+
 TESTS = [
     test_register_ok,
     test_register_conflict,
@@ -201,6 +234,8 @@ TESTS = [
     test_config_precedence,
     test_register_recreates_missing_db,
     test_register_url_hint,
+    test_register_option_first_order,
+    test_register_dash_path_conflict_rejected,
 ]
 
 

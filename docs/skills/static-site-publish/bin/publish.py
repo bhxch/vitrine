@@ -21,13 +21,14 @@ PATH_SUBCOMMANDS = ("register", "update", "unregister")
 
 
 def pop_leading_path(argv: list[str]) -> tuple[list[str], str | None]:
-    """path 类子命令的第一个位置参数是 path;当它以 '-' 开头(如 -a)时,
-    argparse 会误当作选项,故先摘出,解析后回填。"""
+    """path 类子命令的 path 值可能以单个 '-' 开头(如 -a),argparse 会误当短选项;
+    仅摘出此类 token(长选项 --title 等、-h/--help 均不受影响),解析后回填。"""
     if (
         len(argv) >= 2
         and argv[0] in PATH_SUBCOMMANDS
         and argv[1].startswith("-")
-        and argv[1] not in ("-h", "--help")
+        and not argv[1].startswith("--")
+        and argv[1] != "-h"
     ):
         return [argv[0], *argv[2:]], argv[1]
     return argv, None
@@ -161,6 +162,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.path = forced_path
             else:
                 parser.error(f"{args.command} 缺少必填参数 <path>")
+        elif forced_path is not None:
+            parser.error(
+                f"参数冲突:{forced_path} 与位置参数 path={args.path} 同时出现,请只给一个 path"
+            )
     return args.func(args)
 
 
