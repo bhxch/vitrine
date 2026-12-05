@@ -38,6 +38,19 @@
   th { background: #eef0f3; font-weight: 600; }
   tr:last-child td { border-bottom: none; }
   td a { color: #0b57d0; }
+  #controls {
+    display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;
+    margin: 0 0 .9rem;
+  }
+  #controls select, #controls input {
+    padding: .35rem .6rem; font-size: .9rem; color: inherit;
+    border: 1px solid #9aa0a6; border-radius: 6px; background: #fff;
+  }
+  #controls input { flex: 1 1 12rem; }
+  #controls select:hover, #controls input:hover { background: #eceef1; }
+  th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+  th.sortable:hover { background: #e2e5ea; }
+  th .arrow { font-size: .8em; margin-left: .2em; }
   #status { padding: 1rem; text-align: center; color: #666; }
   footer {
     max-width: 60rem; margin: 0 auto; padding: 1rem 1.5rem;
@@ -48,6 +61,9 @@
     body { background: #1b1b1f; color: #e3e3e6; }
     table { background: #232327; border-color: #3c4043; }
     th { background: #2b2b30; }
+    th.sortable:hover { background: #33363c; }
+    #controls select, #controls input { background: #2b2b30; border-color: #5f6368; }
+    #controls select:hover, #controls input:hover { background: #3c4043; }
     th, td { border-color: #33353a; }
     button { background: #2b2b30; border-color: #5f6368; }
     button:hover { background: #3c4043; }
@@ -62,9 +78,21 @@
   <button id="refresh" type="button">刷新数据</button>
 </header>
 <main>
+  <div id="controls">
+    <select id="filter-project" aria-label="按项目筛选">
+      <option value="">全部项目</option>
+    </select>
+    <input id="search" type="search" placeholder="搜索标题 / 路径 / 项目…" aria-label="搜索">
+  </div>
   <table id="pages" hidden>
     <thead>
-      <tr><th>标题</th><th>路径</th><th>项目</th><th>创建</th><th>修改</th></tr>
+      <tr>
+        <th class="sortable" data-key="title">标题<span class="arrow"></span></th>
+        <th class="sortable" data-key="path">路径<span class="arrow"></span></th>
+        <th class="sortable" data-key="project">项目<span class="arrow"></span></th>
+        <th class="sortable" data-key="created_at">创建<span class="arrow"></span></th>
+        <th class="sortable" data-key="updated_at">修改<span class="arrow"></span></th>
+      </tr>
     </thead>
     <tbody id="rows"></tbody>
   </table>
@@ -130,6 +158,85 @@
     renderFooter();
   }
 
+  // ---- 排序与筛选(纯前端,数据已在内存) ----
+  const TEXT_KEYS = new Set(['title', 'path', 'project']);
+  let allRows = [];
+  let sortKey = 'updated_at';   // 默认:修改时间倒序(与 db 查询一致)
+  let sortDir = 'desc';
+  let filterProject = '';
+  let searchText = '';
+
+  function updateSortIndicators() {
+    for (const th of document.querySelectorAll('th.sortable')) {
+      const arrow = th.querySelector('.arrow');
+      arrow.textContent = th.dataset.key === sortKey ? (sortDir === 'asc' ? '▲' : '▼') : '';
+    }
+  }
+
+  function applyView() {
+    let rows = allRows;
+    if (filterProject) rows = rows.filter(r => r.project === filterProject);
+    if (searchText) {
+      const q = searchText.toLowerCase();
+      rows = rows.filter(r =>
+        r.title.toLowerCase().includes(q) ||
+        r.path.toLowerCase().includes(q) ||
+        r.project.toLowerCase().includes(q));
+    }
+    const dir = sortDir === 'asc' ? 1 : -1;
+    rows = rows.slice().sort((a, b) => {
+      const va = a[sortKey] || '', vb = b[sortKey] || '';
+      return va < vb ? -dir : va > vb ? dir : 0;
+    });
+    updateSortIndicators();
+    if (!rows.length) {
+      showMessage(allRows.length ? '无匹配条目' : '暂无托管页面');
+      return;
+    }
+    renderRows(rows);
+  }
+
+  function populateProjectFilter() {
+    const $sel = document.getElementById('filter-project');
+    const projects = [...new Set(allRows.map(r => r.project))].sort();
+    const current = filterProject;
+    $sel.textContent = '';
+    const optAll = document.createElement('option');
+    optAll.value = '';
+    optAll.textContent = '全部项目';
+    $sel.appendChild(optAll);
+    for (const p of projects) {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = p;
+      $sel.appendChild(opt);
+    }
+    // 保持已有选择;所选项目不再存在时回落到"全部项目"
+    filterProject = projects.includes(current) ? current : '';
+    $sel.value = filterProject;
+  }
+
+  for (const th of document.querySelectorAll('th.sortable')) {
+    th.addEventListener('click', () => {
+      const key = th.dataset.key;
+      if (sortKey === key) {
+        sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        sortKey = key;
+        sortDir = TEXT_KEYS.has(key) ? 'asc' : 'desc';
+      }
+      applyView();
+    });
+  }
+  document.getElementById('filter-project').addEventListener('change', e => {
+    filterProject = e.target.value;
+    applyView();
+  });
+  document.getElementById('search').addEventListener('input', e => {
+    searchText = e.target.value.trim();
+    applyView();
+  });
+
   function readRows(bytes, SQL) {
     const db = new SQL.Database(bytes);
     try {
@@ -162,12 +269,9 @@
         return;
       }
       const SQL = await getSQL();  // wasm 加载失败由此抛错,落入下方 catch
-      const rows = readRows(new Uint8Array(await res.arrayBuffer()), SQL);
-      if (!rows.length) {
-        showMessage('暂无托管页面');  // 库存在但为空:与 404 同文案
-        return;
-      }
-      renderRows(rows);
+      allRows = readRows(new Uint8Array(await res.arrayBuffer()), SQL);
+      populateProjectFilter();
+      applyView();
       if (force) {
         localStorage.setItem('registryFetchedAt', new Date().toISOString());
         renderFooter();
