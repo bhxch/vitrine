@@ -71,6 +71,14 @@ agent ──调用──> <skill目录>/bin/publish.sh ──uv run python──
 
 nginx 与 agent 操作同一个目录;HTTP 读的是磁盘上那份 db,脚本写完即对浏览器可见(受缓存策略影响,见下)。
 
+## 最终交付物
+
+1. **站点本体**(STATIC_SITE_ROOT 内):`index.html`、`vendor/sqljs/`、`deploy/`;`registry.db` 首次 register 自动生成,无需预置。
+2. **skill 包** `docs/skills/static-site-publish/`(SKILL.md + bin/ 脚本 + .env.example),整目录复制到 `~/.claude/skills/` 即完成安装。
+3. **两套部署指导**(deploy/ 内,分步、逐条可照抄):
+   - **系统 nginx 版**(需 root,给有 root 权限的 agent 执行):权限调整 → conf 替换占位符 → `nginx -t` → `systemctl enable --now nginx` → 验证 3001;
+   - **podman 版**(无需 root,agent 可全程自主完成):rootless 容器挂载 webroot 只读 + 容器内 conf,`-p 3001:80`,含可选 quadlet 开机自启,末尾附同款验证步骤。
+
 ## 目录结构(STATIC_SITE_ROOT = 本仓库检出目录)
 
 ```
@@ -78,7 +86,7 @@ STATIC_SITE_ROOT/                 (= 本仓库检出目录,只放站点与产物
 ├── index.html              # 首页
 ├── registry.db             # SQLite 注册表(静态资源)
 ├── vendor/sqljs/           # sql-wasm.js + sql-wasm.wasm(vendor,入库)
-├── deploy/nginx.conf       # nginx 站点配置(含部署说明)
+├── deploy/                 # nginx.conf + 两套部署指导(系统 nginx 版 / podman 版)
 ├── docs/
 │   ├── superpowers/specs/  # 本设计文档
 │   └── skills/static-site-publish/   # skill 源(唯一事实源,安装=整目录复制)
@@ -189,10 +197,11 @@ server {
 
 1. 仓库内完成站点文件与 skill 源文件;registry.db 无需预置,首次 `register` 自动建库(提交由使用者管理)。
 2. 获取 sql.js dist(一次性的外部下载,如 npm registry / jsdelivr),`sql-wasm.js` + `sql-wasm.wasm` 放 `vendor/sqljs/` 并 commit。
-3. `deploy/` 内提供**面向有 root 权限 agent 的分步部署说明**(可逐条照抄执行),覆盖:
-   - 权限:webroot 现为 `iflow:nobody` 且 other 无任何权限,nginx worker 读不了——`setfacl -Rm u:nginx:rX <root>` 加 **default ACL**(`setfacl -dM u:nginx:rX <root>`)让之后每个新发布的页面自动继承,否则后续发布逐页 403;
-   - nginx:本机已装(1.30.6)未运行,`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(将 `__WEBROOT__` 替换为实际路径)→ `nginx -t` → `systemctl enable --now nginx`;说明末尾附对真实 3001 的验证步骤(curl + 首页检查)。
-   - **开发与测试不依赖系统 nginx**:HTTP 层测试一律用 podman 起一次性 nginx 容器(挂载 webroot 与替换占位符后的 conf,映射到测试端口),用完即弃;系统 nginx 的部署/启动只属于上面的 root 部署环节。
+3. `deploy/` 内完成**两套分步部署指导**(逐条可照抄,内容要点):
+   - **权限(两套通用)**:webroot 现为 `iflow:nobody` 且 other 无任何权限,服务进程读不了——统一改为 **other 可读**:`chmod -R o+rX <root>` 加 default ACL(`setfacl -d -m o::rX <root>`)让之后每个新发布的页面自动继承,否则后续发布逐页 403。不用"给 nginx 用户单独开 ACL"的方案:rootless podman 下容器内 nginx worker 的宿主身份是 subuid,`setfacl u:nginx` 覆盖不到;other 可读对系统 nginx 与容器一箭双雕。内网单人机器,页面本就是要公开服务的内容,风险可接受。
+   - **系统 nginx 版**(root):本机 nginx 1.30.6 已装未运行,`cp deploy/nginx.conf /etc/nginx/conf.d/static-site.conf`(将 `__WEBROOT__` 替换为实际路径)→ `nginx -t` → `systemctl enable --now nginx`;末尾附对真实 3001 的验证步骤(curl + 首页检查)。
+   - **podman 版**(无需 root):rootless 绑 3001 无需特权;挂载 webroot 只读(`:ro`)、conf 挂为 `/etc/nginx/conf.d/default.conf`(占位符替换为容器内路径),`-p 3001:80`;附可选 quadlet(用户级 systemd)开机自启配置;末尾附同款验证步骤。
+   - **开发与测试不依赖任一部署**:HTTP 层测试一律用 podman 起一次性 nginx 容器(挂载 webroot 与替换占位符后的 conf,映射到测试端口),用完即弃;真实部署只属于交付的部署指导。
 4. skill 安装:复制整目录到 `~/.claude/skills/static-site-publish/`;使用者自填 `.env`(由 `.env.example`)。
 5. 验证(开发期,容器内):podman 起 nginx 容器 → `register` 一个测试页 → `curl http://127.0.0.1:<测试端口>/<path>/` 200 → agent-browser 截图确认首页渲染与刷新按钮。对真实 3001 的同款验证写在 deploy 说明末尾,由有 root 权限的 agent 部署后执行;3001 当前空闲,域名反代按本机动态反代机制(`https://<端口>.gohome.bhxch.moe`)自动覆盖,部署时实测确认。
 
